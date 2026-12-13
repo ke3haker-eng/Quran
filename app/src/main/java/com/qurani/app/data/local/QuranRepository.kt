@@ -82,7 +82,12 @@ class QuranRepository(private val context: Context) {
 
         arResp.data?.surahs?.forEach { sDto ->
             val ayahs = sDto.ayahs.map { aDto ->
-                val rawWords = aDto.text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                val cleanedText = stripInlineBismillahIfNeeded(
+                    surahNumber = sDto.number,
+                    ayahNumber = aDto.numberInSurah,
+                    rawText = aDto.text
+                )
+                val rawWords = cleanedText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
                 val tokens = rawWords.mapNotNull { word ->
                     val norm = ArabicNormalizer.normalizeForComparison(word)
                     if (norm.isEmpty()) null else {
@@ -106,7 +111,7 @@ class QuranRepository(private val context: Context) {
                     globalNumber = aDto.number,
                     surahNumber = sDto.number,
                     numberInSurah = aDto.numberInSurah,
-                    textUthmani = aDto.text,
+                    textUthmani = cleanedText,
                     translationEn = enMap[sDto.number to aDto.numberInSurah] ?: "",
                     tafsirAr = tafsirMap[sDto.number to aDto.numberInSurah] ?: "",
                     juz = aDto.juz,
@@ -150,6 +155,22 @@ class QuranRepository(private val context: Context) {
         cachedPages = pages
         cachedJuzStartPages = juzStart
         allTokens = tokensAcc
+    }
+
+    /**
+     * alquran.cloud prepends "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ " to Ayah 1 of Surahs 2..114.
+     * Strip it cleanly so Surah banners and centered Bismillah render separately like a printed Mushaf.
+     */
+    private fun stripInlineBismillahIfNeeded(surahNumber: Int, ayahNumber: Int, rawText: String): String {
+        if (surahNumber == 1 || surahNumber == 9 || ayahNumber != 1) return rawText.trim()
+        val parts = rawText.trim().split(Regex("\\s+"))
+        if (parts.size > 4) {
+            val firstFourNorm = parts.take(4).joinToString(" ") { ArabicNormalizer.normalizeForComparison(it) }
+            if (firstFourNorm == "بسم الله الرحمن الرحيم") {
+                return parts.drop(4).joinToString(" ").trim()
+            }
+        }
+        return rawText.trim()
     }
 
     fun getSurahs(): List<Surah> = cachedSurahs

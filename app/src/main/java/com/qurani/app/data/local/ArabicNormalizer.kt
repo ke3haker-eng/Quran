@@ -10,8 +10,8 @@ object ArabicNormalizer {
     // Punctuation & non-letter symbols (keeping Arabic/English letters and digits)
     private val NON_WORD_REGEX = Regex("[^\\p{L}\\p{Nd}\\s]")
 
-    // Arabic Eastern/Indic digits + Ayah ornament characters
-    private val ARABIC_DIGITS_REGEX = Regex("[\u0660-\u0669\u06F0-\u06F9\u06DD]")
+    // Arabic Eastern/Indic digits + Ayah ornament characters + Hizb/Sajda marks
+    private val ARABIC_DIGITS_REGEX = Regex("[\u0660-\u0669\u06F0-\u06F9\u06DD\u06DE\u06E9\uFD3E\uFD3F]")
 
     private val MULTI_SPACE_REGEX = Regex("\\s+")
 
@@ -25,16 +25,16 @@ object ArabicNormalizer {
         val noDigits = ARABIC_DIGITS_REGEX.replace(noDiacritics, "")
         val sb = StringBuilder(noDigits.length)
         for (ch in noDigits) {
-            val mapped = when (ch) {
-                'أ', 'إ', 'آ', 'ٱ', 'ٲ', 'ٳ', 'ٵ' -> 'ا'
-                'ة' -> 'ه'
-                'ى', 'ی' -> 'ي'
-                'ؤ' -> 'و'
-                'ئ' -> 'ي'
-                'ک' -> 'ك'
-                else -> ch.lowercaseChar()
+            when (ch) {
+                'أ', 'إ', 'آ', 'ٱ', 'ٲ', 'ٳ', 'ٵ' -> sb.append('ا')
+                'ة' -> sb.append('ه')
+                'ى', 'ی' -> sb.append('ي')
+                'ؤ' -> sb.append('و')
+                'ئ' -> sb.append('ي')
+                'ک' -> sb.append('ك')
+                'ء' -> { /* drop standalone hamza so قرءان matches قران */ }
+                else -> sb.append(ch.lowercaseChar())
             }
-            sb.append(mapped)
         }
         return NON_WORD_REGEX.replace(sb.toString(), " ")
             .replace(MULTI_SPACE_REGEX, " ")

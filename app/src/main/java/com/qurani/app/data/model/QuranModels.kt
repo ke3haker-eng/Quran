@@ -6,7 +6,16 @@ enum class PageTheme { NIGHT, CHARCOAL, SEPIA, PAPER }
 enum class TextTone { STANDARD, SOFT, WARM }
 enum class ReadingMode { READING, TRANSLATION, WORDS }
 enum class ReadingCursorStyle { GLOW, GLASS }
+enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
+
+data class MistakeAlert(
+    val expectedWord: String,
+    val spokenWord: String,
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val wordGlobalIndex: Int
+)
 
 data class WordToken(
     val globalIndex: Int,
@@ -51,14 +60,17 @@ data class QuranPage(
 
 data class RecitationSettings(
     val language: AppLanguage = AppLanguage.AR,
-    val pageTheme: PageTheme = PageTheme.NIGHT,
+    val pageTheme: PageTheme = PageTheme.SEPIA,
     val textTone: TextTone = TextTone.STANDARD,
     val readingMode: ReadingMode = ReadingMode.READING,
-    val arabicSizeSp: Float = 28f,
+    val fontStyle: MushafFontStyle = MushafFontStyle.UTHMANIC_HAFS,
+    val arabicSizeSp: Float = 26f,
     val meaningSizeSp: Float = 14f,
-    val lineSpacingMultiplier: Float = 1.65f,
+    val lineSpacingMultiplier: Float = 1.75f,
     val followRecitation: Boolean = true,
     val showMistakes: Boolean = true,
+    val lockSurahNoJump: Boolean = true,
+    val errorAlertEnabled: Boolean = true,
     val tajweedColours: Boolean = false,
     val hifzHideMode: Boolean = false,
     val spotlightMode: Boolean = false,
@@ -68,9 +80,13 @@ data class RecitationSettings(
     val keepScreenOn: Boolean = true,
     val arabicPageHeadings: Boolean = true,
     val autoScrollEnabled: Boolean = true,
-    val trackingSensitivity: Float = 0.72f,
+    val trackingSensitivity: Float = 0.62f,
     val scrollSpeed: Float = 1.0f,
-    val highlightColorArgb: Long = 0xFF5B8DEF,
+    val audioSpeed: Float = 1.0f,
+    val audioLoop: Boolean = false,
+    val khatmahDailyPages: Int = 4,
+    val khatmahStartMillis: Long = 0L,
+    val highlightColorArgb: Long = 0xFF3E7BFA,
     val userName: String = "قارئ القرآن",
     val dailyReminderEnabled: Boolean = false,
     val lastSurah: Int = 1,
@@ -95,36 +111,36 @@ fun resolveThemeColors(theme: PageTheme, tone: TextTone, highlightArgb: Long): T
     val bg = when (theme) {
         PageTheme.NIGHT -> Color(0xFF000000)
         PageTheme.CHARCOAL -> Color(0xFF16181D)
-        PageTheme.SEPIA -> Color(0xFFF3EBD8)
-        PageTheme.PAPER -> Color(0xFFF7F7F5)
+        PageTheme.SEPIA -> Color(0xFFF5ECD8)
+        PageTheme.PAPER -> Color(0xFFFAF9F6)
     }
     val surface = when (theme) {
-        PageTheme.NIGHT -> Color(0xFF141519)
+        PageTheme.NIGHT -> Color(0xFF121318)
         PageTheme.CHARCOAL -> Color(0xFF20232A)
-        PageTheme.SEPIA -> Color(0xFFEBE0C8)
+        PageTheme.SEPIA -> Color(0xFFECE0C6)
         PageTheme.PAPER -> Color(0xFFFFFFFF)
     }
     val surfaceElevated = when (theme) {
-        PageTheme.NIGHT -> Color(0xFF1F2128)
+        PageTheme.NIGHT -> Color(0xFF1D1F27)
         PageTheme.CHARCOAL -> Color(0xFF2B2F38)
-        PageTheme.SEPIA -> Color(0xFFE2D4B7)
-        PageTheme.PAPER -> Color(0xFFF0F0EE)
+        PageTheme.SEPIA -> Color(0xFFE3D3B2)
+        PageTheme.PAPER -> Color(0xFFF1EFEA)
     }
     val textPrimary = if (isDark) {
         when (tone) {
-            TextTone.STANDARD -> Color(0xFFF2F3F5)
-            TextTone.SOFT -> Color(0xFFD0D3D9)
-            TextTone.WARM -> Color(0xFFEDE0C8)
+            TextTone.STANDARD -> Color(0xFFF6F7F9)
+            TextTone.SOFT -> Color(0xFFB4BAC6)
+            TextTone.WARM -> Color(0xFFF4DCAC)
         }
     } else {
         when (tone) {
-            TextTone.STANDARD -> Color(0xFF121316)
-            TextTone.SOFT -> Color(0xFF34373D)
-            TextTone.WARM -> Color(0xFF3B2F1E)
+            TextTone.STANDARD -> Color(0xFF111215)
+            TextTone.SOFT -> Color(0xFF4A4F5A)
+            TextTone.WARM -> Color(0xFF5D3A1A)
         }
     }
     val textSecondary = if (isDark) Color(0xFF9399A6) else Color(0xFF6B707B)
-    val border = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
+    val border = if (isDark) Color(0x26FFFFFF) else Color(0x1C000000)
     return ThemeColors(
         background = bg,
         surface = surface,

@@ -79,6 +79,10 @@ class MainActivity : ComponentActivity() {
             val sessions by vm.sessions.collectAsState()
             val weakAreas by vm.weakAreas.collectAsState()
             val voiceState by vm.voiceState.collectAsState()
+            val lastHeardText by vm.lastHeardText.collectAsState()
+            val mistakeAlert by vm.mistakeAlert.collectAsState()
+            val bookmarks by vm.bookmarks.collectAsState()
+            val ayahNotes by vm.ayahNotes.collectAsState()
 
             val strings = remember(settings.language) { stringsFor(settings.language) }
             val themeColors = remember(settings.pageTheme, settings.textTone, settings.highlightColorArgb) {
@@ -136,6 +140,8 @@ class MainActivity : ComponentActivity() {
                                     surahs = surahs,
                                     sessions = sessions,
                                     weakAreas = weakAreas,
+                                    bookmarks = bookmarks,
+                                    ayahNotes = ayahNotes,
                                     customTexts = customTexts,
                                     playingSurah = playingSurah,
                                     voiceState = voiceState,
@@ -147,6 +153,13 @@ class MainActivity : ComponentActivity() {
                                     onOpenSurah = { surahNum ->
                                         vm.jumpToSurah(surahNum)
                                         selectedTab = 1
+                                    },
+                                    onStartHifzRangeDrill = { surahNum, startAyah ->
+                                        vm.startHifzRangeDrill(surahNum, startAyah)
+                                        selectedTab = 1
+                                    },
+                                    onUpdateKhatmahDailyPages = { pagesPerDay ->
+                                        vm.updateSettings { it.copy(khatmahDailyPages = pagesPerDay) }
                                     },
                                     onToggleSurahAudio = vm::toggleSurahAudio,
                                     onMarkWeakMastered = vm::markWeakAreaMastered,
@@ -169,12 +182,19 @@ class MainActivity : ComponentActivity() {
                                     themeColors = themeColors,
                                     strings = strings,
                                     voiceState = voiceState,
+                                    lastHeardText = lastHeardText,
+                                    mistakeAlert = mistakeAlert,
+                                    bookmarks = bookmarks,
+                                    ayahNotes = ayahNotes,
                                     searchResults = searchResults,
                                     onSelectPage = vm::selectPage,
                                     onSelectSurah = vm::jumpToSurah,
                                     onSelectJuz = vm::jumpToJuz,
                                     onWordTapped = vm::onWordTapped,
                                     onHintNextWord = vm::revealHintNextWord,
+                                    onDismissMistakeAlert = vm::dismissMistakeAlert,
+                                    onToggleBookmark = vm::toggleBookmark,
+                                    onSaveAyahNote = vm::saveAyahNote,
                                     onToggleSurahAudio = vm::toggleSurahAudio,
                                     onToggleRecite = {
                                         if (hasMicPermission) {

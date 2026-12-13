@@ -44,6 +44,26 @@ data class AyahWeakAreaEntity(
     val nextReviewMillis: Long
 )
 
+@Entity(tableName = "ayah_bookmarks")
+data class BookmarkEntity(
+    @PrimaryKey val ayahKey: String, // e.g. "2:255"
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val pageNumber: Int,
+    val colorHex: Long = 0xFFD4AF37,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "ayah_notes")
+data class AyahNoteEntity(
+    @PrimaryKey val ayahKey: String, // e.g. "2:255"
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val pageNumber: Int,
+    val noteText: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface CustomTextDao {
     @Query("SELECT * FROM custom_texts ORDER BY updatedAt DESC")
@@ -80,15 +100,47 @@ interface AyahWeakAreaDao {
     suspend fun markMastered(ayahKey: String)
 }
 
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM ayah_bookmarks ORDER BY createdAt DESC")
+    fun observeBookmarks(): Flow<List<BookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: BookmarkEntity)
+
+    @Query("DELETE FROM ayah_bookmarks WHERE ayahKey = :ayahKey")
+    suspend fun remove(ayahKey: String)
+}
+
+@Dao
+interface AyahNoteDao {
+    @Query("SELECT * FROM ayah_notes ORDER BY updatedAt DESC")
+    fun observeNotes(): Flow<List<AyahNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: AyahNoteEntity)
+
+    @Query("DELETE FROM ayah_notes WHERE ayahKey = :ayahKey")
+    suspend fun remove(ayahKey: String)
+}
+
 @Database(
-    entities = [CustomTextEntity::class, RecitationSessionEntity::class, AyahWeakAreaEntity::class],
-    version = 2,
+    entities = [
+        CustomTextEntity::class,
+        RecitationSessionEntity::class,
+        AyahWeakAreaEntity::class,
+        BookmarkEntity::class,
+        AyahNoteEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class QuraniDatabase : RoomDatabase() {
     abstract fun customTextDao(): CustomTextDao
     abstract fun recitationStatsDao(): RecitationStatsDao
     abstract fun ayahWeakAreaDao(): AyahWeakAreaDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun ayahNoteDao(): AyahNoteDao
 
     companion object {
         @Volatile

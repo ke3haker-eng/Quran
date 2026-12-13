@@ -78,7 +78,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("mdl", "fst", "ark", "int", "conf", "bin", "json", "raw")
+        noCompress += listOf("onnx", "txt", "mdl", "fst", "ark", "int", "conf", "bin", "json", "raw")
     }
 
     packaging {
@@ -113,7 +113,7 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.4")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
-    // Room Local Database for Custom Texts & Recitation History
+    // Room Local Database for Custom Texts, Bookmarks, Notes & Recitation History
     val roomVersion = "2.6.1"
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
@@ -126,9 +126,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Offline Speech Recognition (Vosk Android)
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
-    implementation("com.alphacephei:vosk-android:0.3.47")
+    // Offline Quran Speech Recognition (Sherpa-ONNX)
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+
+    // Media3 ExoPlayer for offline recitation playback with speed & loop controls
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
 
     // Testing
     testImplementation("junit:junit:4.13.2")

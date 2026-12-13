@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.qurani.app.data.model.AppLanguage
+import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
 import com.qurani.app.data.model.ReadingCursorStyle
 import com.qurani.app.data.model.ReadingMode
@@ -26,11 +27,14 @@ class SettingsDataStore(private val context: Context) {
         val PAGE_THEME = stringPreferencesKey("page_theme")
         val TEXT_TONE = stringPreferencesKey("text_tone")
         val READING_MODE = stringPreferencesKey("reading_mode")
+        val FONT_STYLE = stringPreferencesKey("font_style")
         val ARABIC_SIZE = floatPreferencesKey("arabic_size")
         val MEANING_SIZE = floatPreferencesKey("meaning_size")
         val LINE_SPACING = floatPreferencesKey("line_spacing")
         val FOLLOW_RECITATION = booleanPreferencesKey("follow_recitation")
         val SHOW_MISTAKES = booleanPreferencesKey("show_mistakes")
+        val LOCK_SURAH_NO_JUMP = booleanPreferencesKey("lock_surah_no_jump")
+        val ERROR_ALERT_ENABLED = booleanPreferencesKey("error_alert_enabled")
         val TAJWEED_COLOURS = booleanPreferencesKey("tajweed_colours")
         val HIFZ_HIDE_MODE = booleanPreferencesKey("hifz_hide_mode")
         val SPOTLIGHT_MODE = booleanPreferencesKey("spotlight_mode")
@@ -42,6 +46,10 @@ class SettingsDataStore(private val context: Context) {
         val AUTO_SCROLL = booleanPreferencesKey("auto_scroll")
         val SENSITIVITY = floatPreferencesKey("sensitivity")
         val SCROLL_SPEED = floatPreferencesKey("scroll_speed")
+        val AUDIO_SPEED = floatPreferencesKey("audio_speed")
+        val AUDIO_LOOP = booleanPreferencesKey("audio_loop")
+        val KHATMAH_DAILY_PAGES = intPreferencesKey("khatmah_daily_pages")
+        val KHATMAH_START_MILLIS = longPreferencesKey("khatmah_start_millis")
         val HIGHLIGHT_COLOR = longPreferencesKey("highlight_color")
         val USER_NAME = stringPreferencesKey("user_name")
         val DAILY_REMINDER = booleanPreferencesKey("daily_reminder")
@@ -51,17 +59,20 @@ class SettingsDataStore(private val context: Context) {
         val MIC_ONBOARDING = booleanPreferencesKey("mic_onboarding")
     }
 
-    val settingsFlow: Flow<RecitationSettings> = context.dataStore.data.map { prefs ->
-        RecitationSettings(
+    private fun readFromPrefs(prefs: androidx.datastore.preferences.core.Preferences): RecitationSettings {
+        return RecitationSettings(
             language = prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: AppLanguage.AR,
-            pageTheme = prefs[Keys.PAGE_THEME]?.let { runCatching { PageTheme.valueOf(it) }.getOrNull() } ?: PageTheme.NIGHT,
+            pageTheme = prefs[Keys.PAGE_THEME]?.let { runCatching { PageTheme.valueOf(it) }.getOrNull() } ?: PageTheme.SEPIA,
             textTone = prefs[Keys.TEXT_TONE]?.let { runCatching { TextTone.valueOf(it) }.getOrNull() } ?: TextTone.STANDARD,
             readingMode = prefs[Keys.READING_MODE]?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() } ?: ReadingMode.READING,
-            arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 28f,
+            fontStyle = prefs[Keys.FONT_STYLE]?.let { runCatching { MushafFontStyle.valueOf(it) }.getOrNull() } ?: MushafFontStyle.UTHMANIC_HAFS,
+            arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 26f,
             meaningSizeSp = prefs[Keys.MEANING_SIZE] ?: 14f,
-            lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.65f,
+            lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.75f,
             followRecitation = prefs[Keys.FOLLOW_RECITATION] ?: true,
             showMistakes = prefs[Keys.SHOW_MISTAKES] ?: true,
+            lockSurahNoJump = prefs[Keys.LOCK_SURAH_NO_JUMP] ?: true,
+            errorAlertEnabled = prefs[Keys.ERROR_ALERT_ENABLED] ?: true,
             tajweedColours = prefs[Keys.TAJWEED_COLOURS] ?: false,
             hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: false,
             spotlightMode = prefs[Keys.SPOTLIGHT_MODE] ?: false,
@@ -71,9 +82,13 @@ class SettingsDataStore(private val context: Context) {
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             arabicPageHeadings = prefs[Keys.ARABIC_HEADINGS] ?: true,
             autoScrollEnabled = prefs[Keys.AUTO_SCROLL] ?: true,
-            trackingSensitivity = prefs[Keys.SENSITIVITY] ?: 0.72f,
+            trackingSensitivity = prefs[Keys.SENSITIVITY] ?: 0.62f,
             scrollSpeed = prefs[Keys.SCROLL_SPEED] ?: 1.0f,
-            highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF5B8DEF,
+            audioSpeed = prefs[Keys.AUDIO_SPEED] ?: 1.0f,
+            audioLoop = prefs[Keys.AUDIO_LOOP] ?: false,
+            khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
+            khatmahStartMillis = prefs[Keys.KHATMAH_START_MILLIS] ?: 0L,
+            highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF3E7BFA,
             userName = prefs[Keys.USER_NAME] ?: "قارئ القرآن",
             dailyReminderEnabled = prefs[Keys.DAILY_REMINDER] ?: false,
             lastSurah = prefs[Keys.LAST_SURAH] ?: 1,
@@ -83,47 +98,26 @@ class SettingsDataStore(private val context: Context) {
         )
     }
 
+    val settingsFlow: Flow<RecitationSettings> = context.dataStore.data.map { prefs ->
+        readFromPrefs(prefs)
+    }
+
     suspend fun update(transform: (RecitationSettings) -> RecitationSettings) {
         context.dataStore.edit { prefs ->
-            val current = RecitationSettings(
-                language = prefs[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: AppLanguage.AR,
-                pageTheme = prefs[Keys.PAGE_THEME]?.let { runCatching { PageTheme.valueOf(it) }.getOrNull() } ?: PageTheme.NIGHT,
-                textTone = prefs[Keys.TEXT_TONE]?.let { runCatching { TextTone.valueOf(it) }.getOrNull() } ?: TextTone.STANDARD,
-                readingMode = prefs[Keys.READING_MODE]?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() } ?: ReadingMode.READING,
-                arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 28f,
-                meaningSizeSp = prefs[Keys.MEANING_SIZE] ?: 14f,
-                lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.65f,
-                followRecitation = prefs[Keys.FOLLOW_RECITATION] ?: true,
-                showMistakes = prefs[Keys.SHOW_MISTAKES] ?: true,
-                tajweedColours = prefs[Keys.TAJWEED_COLOURS] ?: false,
-                hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: false,
-                spotlightMode = prefs[Keys.SPOTLIGHT_MODE] ?: false,
-                lineLockedMode = prefs[Keys.LINE_LOCKED_MODE] ?: false,
-                cursorStyle = prefs[Keys.CURSOR_STYLE]?.let { runCatching { ReadingCursorStyle.valueOf(it) }.getOrNull() } ?: ReadingCursorStyle.GLOW,
-                hideControlsWhileReading = prefs[Keys.HIDE_CONTROLS] ?: false,
-                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
-                arabicPageHeadings = prefs[Keys.ARABIC_HEADINGS] ?: true,
-                autoScrollEnabled = prefs[Keys.AUTO_SCROLL] ?: true,
-                trackingSensitivity = prefs[Keys.SENSITIVITY] ?: 0.72f,
-                scrollSpeed = prefs[Keys.SCROLL_SPEED] ?: 1.0f,
-                highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF5B8DEF,
-                userName = prefs[Keys.USER_NAME] ?: "قارئ القرآن",
-                dailyReminderEnabled = prefs[Keys.DAILY_REMINDER] ?: false,
-                lastSurah = prefs[Keys.LAST_SURAH] ?: 1,
-                lastAyah = prefs[Keys.LAST_AYAH] ?: 1,
-                lastPage = prefs[Keys.LAST_PAGE] ?: 1,
-                micOnboardingCompleted = prefs[Keys.MIC_ONBOARDING] ?: false
-            )
+            val current = readFromPrefs(prefs)
             val next = transform(current)
             prefs[Keys.LANGUAGE] = next.language.name
             prefs[Keys.PAGE_THEME] = next.pageTheme.name
             prefs[Keys.TEXT_TONE] = next.textTone.name
             prefs[Keys.READING_MODE] = next.readingMode.name
+            prefs[Keys.FONT_STYLE] = next.fontStyle.name
             prefs[Keys.ARABIC_SIZE] = next.arabicSizeSp
             prefs[Keys.MEANING_SIZE] = next.meaningSizeSp
             prefs[Keys.LINE_SPACING] = next.lineSpacingMultiplier
             prefs[Keys.FOLLOW_RECITATION] = next.followRecitation
             prefs[Keys.SHOW_MISTAKES] = next.showMistakes
+            prefs[Keys.LOCK_SURAH_NO_JUMP] = next.lockSurahNoJump
+            prefs[Keys.ERROR_ALERT_ENABLED] = next.errorAlertEnabled
             prefs[Keys.TAJWEED_COLOURS] = next.tajweedColours
             prefs[Keys.HIFZ_HIDE_MODE] = next.hifzHideMode
             prefs[Keys.SPOTLIGHT_MODE] = next.spotlightMode
@@ -135,6 +129,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.AUTO_SCROLL] = next.autoScrollEnabled
             prefs[Keys.SENSITIVITY] = next.trackingSensitivity
             prefs[Keys.SCROLL_SPEED] = next.scrollSpeed
+            prefs[Keys.AUDIO_SPEED] = next.audioSpeed
+            prefs[Keys.AUDIO_LOOP] = next.audioLoop
+            prefs[Keys.KHATMAH_DAILY_PAGES] = next.khatmahDailyPages
+            prefs[Keys.KHATMAH_START_MILLIS] = next.khatmahStartMillis
             prefs[Keys.HIGHLIGHT_COLOR] = next.highlightColorArgb
             prefs[Keys.USER_NAME] = next.userName
             prefs[Keys.DAILY_REMINDER] = next.dailyReminderEnabled

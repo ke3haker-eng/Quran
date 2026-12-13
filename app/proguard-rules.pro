@@ -1,11 +1,9 @@
-# Keep Vosk & JNA classes and ignore desktop AWT references in JNA
--keep class org.vosk.** { *; }
--keep class com.sun.jna.** { *; }
--keepclassmembers class * extends com.sun.jna.** { *; }
--dontwarn java.awt.**
--dontwarn javax.swing.**
--dontwarn com.sun.jna.**
--dontwarn org.vosk.**
+# Keep Sherpa-ONNX JNI & Kotlin classes
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+
+# Keep Media3 ExoPlayer
+-dontwarn androidx.media3.**
 
 # Keep Kotlinx Serialization models
 -keepattributes *Annotation*, InnerClasses

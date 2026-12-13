@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qurani.app.R
 import com.qurani.app.data.local.ArabicNormalizer
+import com.qurani.app.data.local.AyahNoteEntity
 import com.qurani.app.data.local.AyahWeakAreaEntity
 import com.qurani.app.data.local.AzkarData
+import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.CustomTextEntity
 import com.qurani.app.data.local.MutashabihatData
 import com.qurani.app.data.local.RecitationSessionEntity
@@ -78,12 +80,16 @@ fun PracticeScreen(
     surahs: List<Surah>,
     sessions: List<RecitationSessionEntity>,
     weakAreas: List<AyahWeakAreaEntity>,
+    bookmarks: List<BookmarkEntity>,
+    ayahNotes: List<AyahNoteEntity>,
     customTexts: List<CustomTextEntity>,
     playingSurah: Int?,
     voiceState: VoiceEngineState,
     onContinueMushaf: () -> Unit,
     onOpenPage: (Int) -> Unit,
     onOpenSurah: (Int) -> Unit,
+    onStartHifzRangeDrill: (Int, Int) -> Unit,
+    onUpdateKhatmahDailyPages: (Int) -> Unit,
     onToggleSurahAudio: (Int) -> Unit,
     onMarkWeakMastered: (String) -> Unit,
     onSaveCustomText: (Long, String, String, String, String) -> Unit,
@@ -102,6 +108,7 @@ fun PracticeScreen(
     var showAzkar by remember { mutableStateOf(false) }
     var showReciteTogether by remember { mutableStateOf(false) }
     var showImitateSheet by remember { mutableStateOf(false) }
+    var showHifzRangeDialog by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -319,6 +326,169 @@ fun PracticeScreen(
             onClick = { showReciteTogether = true }
         )
 
+        // Khatmah Planner Card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = themeColors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(22.dp))
+        ) {
+            val dailyPages = settings.khatmahDailyPages.coerceIn(1, 30)
+            val remainingPages = (604 - settings.lastPage).coerceAtLeast(0)
+            val daysLeft = ((remainingPages + dailyPages - 1) / dailyPages).coerceAtLeast(1)
+            val progressPct = ((settings.lastPage.toFloat() / 604f) * 100f).toInt().coerceIn(0, 100)
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.khatmahTitle,
+                        color = themeColors.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    Text(
+                        text = "$progressPct% • $daysLeft ${strings.khatmahRemainingDays}",
+                        color = themeColors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(themeColors.surfaceElevated)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((settings.lastPage.toFloat() / 604f).coerceIn(0.02f, 1f))
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(themeColors.accent)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$dailyPages ${strings.khatmahDailyPages}",
+                        color = themeColors.textSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onUpdateKhatmahDailyPages((dailyPages - 1).coerceAtLeast(1)) },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("-") }
+                        OutlinedButton(
+                            onClick = { onUpdateKhatmahDailyPages((dailyPages + 1).coerceAtMost(30)) },
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("+") }
+                    }
+                }
+            }
+        }
+
+        // Cumulative Hifz Range Drill
+        PracticeActionCard(
+            title = strings.hifzRangeTitle,
+            subtitle = strings.hifzRangeSubtitle,
+            iconRes = R.drawable.ic_mic,
+            themeColors = themeColors,
+            onClick = { showHifzRangeDialog = true }
+        )
+
+        // Bookmarks & Personal Notes Card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = themeColors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(22.dp))
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.bookmarksTitle,
+                    color = themeColors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                if (bookmarks.isEmpty() && ayahNotes.isEmpty()) {
+                    Text(
+                        text = strings.bookmarksEmpty,
+                        color = themeColors.textSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                } else {
+                    bookmarks.take(4).forEach { b ->
+                        val sName = surahs.firstOrNull { it.number == b.surahNumber }?.nameAr ?: "${strings.surahLabel} ${b.surahNumber}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(themeColors.surfaceElevated)
+                                .clickable { onOpenPage(b.pageNumber) }
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$sName • ${ArabicNormalizer.toArabicIndicDigits(b.ayahNumber)}",
+                                color = themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = "${strings.pageLabel} ${ArabicNormalizer.toArabicIndicDigits(b.pageNumber)}",
+                                color = themeColors.accent,
+                                fontSize = 12.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                    ayahNotes.take(3).forEach { note ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(themeColors.surfaceElevated)
+                                .clickable { onOpenPage(note.pageNumber) }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${strings.surahLabel} ${note.surahNumber}:${note.ayahNumber}",
+                                color = themeColors.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = note.noteText,
+                                color = themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Weak Areas / Spaced Repetition Card
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -466,6 +636,57 @@ fun PracticeScreen(
                 }
             }
         }
+    }
+
+    if (showHifzRangeDialog) {
+        var selectedSurahNum by remember { mutableIntStateOf(settings.lastSurah.coerceIn(1, 114)) }
+        var startAyahInput by remember { mutableStateOf("1") }
+        AlertDialog(
+            onDismissRequest = { showHifzRangeDialog = false },
+            containerColor = themeColors.surface,
+            title = {
+                Text(
+                    text = strings.hifzRangeTitle,
+                    color = themeColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = selectedSurahNum.toString(),
+                        onValueChange = { v ->
+                            v.toIntOrNull()?.let { selectedSurahNum = it.coerceIn(1, 114) }
+                        },
+                        label = { Text("${strings.surahLabel} (1-114)", fontFamily = QuraniFonts.uiArabic(context)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = startAyahInput,
+                        onValueChange = { startAyahInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(strings.startAyahLabel, fontFamily = QuraniFonts.uiArabic(context)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val ayahNum = startAyahInput.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                    showHifzRangeDialog = false
+                    onStartHifzRangeDrill(selectedSurahNum, ayahNum)
+                }) {
+                    Text(strings.startDrillBtn, fontFamily = QuraniFonts.uiArabic(context))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHifzRangeDialog = false }) {
+                    Text(strings.cancelBtn, fontFamily = QuraniFonts.uiArabic(context))
+                }
+            }
+        )
     }
 
     if (showImitateSheet) {
