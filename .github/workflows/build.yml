@@ -57,8 +57,8 @@ jobs:
 
       - name: Auto-Increment Version & Verify Consistency
         run: |
-          NEW_CODE=$((1 + ${{ github.run_number }}))
-          NEW_NAME="2.0.${{ github.run_number }}"
+          NEW_CODE=$((4 + ${{ github.run_number }}))
+          NEW_NAME="4.0.${{ github.run_number }}"
 
           cat <<EOF > VERSION
           VERSION_CODE=$NEW_CODE
@@ -94,12 +94,16 @@ jobs:
             curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/ar.muyassar" -o app/src/main/assets/quran/tafsir_muyassar.json || true
           fi
 
-      - name: Download Embedded Uthmanic & UI Arabic Fonts
+      - name: Download Official Mushaf Fonts (KFGQPC Uthmanic Hafs, Amiri Quran & IBM Plex Arabic)
         run: |
           mkdir -p app/src/main/assets/fonts
-          if [ ! -f "app/src/main/assets/fonts/uthmanic_hafs.ttf" ]; then
-            curl -fsSL --retry 3 "https://cdn.jsdelivr.net/gh/thetruetruth/quran-data-kfgqpc@main/hafs-smart/font/hafssmart.8.ttf" \
-              -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+          curl -fsSL --retry 3 "https://github.com/dzwdev/mushaf_almadinah/raw/main/UthmanicHafs1%20Ver18.ttf" \
+            -o app/src/main/assets/fonts/uthmanic_hafs.ttf \
+            || curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" \
+            -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+          if [ ! -f "app/src/main/assets/fonts/amiri_quran.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" \
+              -o app/src/main/assets/fonts/amiri_quran.ttf || true
           fi
           if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
             curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
@@ -111,23 +115,33 @@ jobs:
           mkdir -p app/src/main/assets/audio
           seq 67 114 | xargs -P 8 -I {} bash -c '
             num=$(printf "%03d" {})
-            if [ ! -f "app/src/main/assets/audio/${num}.mp3" ]; then
-              curl -fsSL --retry 2 "https://server8.mp3quran.net/afs/${num}.mp3" \
-                -o "app/src/main/assets/audio/${num}.mp3" || rm -f "app/src/main/assets/audio/${num}.mp3"
+            target="app/src/main/assets/audio/${num}.mp3"
+            if [ ! -f "$target" ]; then
+              curl -fsSL --retry 2 "https://server8.mp3quran.net/afs/${num}.mp3" -o "$target" || rm -f "$target"
+              if [ -f "$target" ] && command -v ffmpeg >/dev/null 2>&1; then
+                ffmpeg -y -loglevel error -i "$target" -b:a 48k -ac 1 "${target}.tmp.mp3" && mv "${target}.tmp.mp3" "$target" || rm -f "${target}.tmp.mp3"
+              fi
             fi
           '
 
-      - name: Download Offline Vosk Arabic Model
+      - name: Download Sherpa-ONNX AAR & Quran-ASR-Small Model (36 MB)
         run: |
-          if [ ! -d "app/src/main/assets/model-ar/am" ]; then
-            mkdir -p /tmp/vosk && cd /tmp/vosk
-            curl -fsSL --retry 3 "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip" -o model-ar.zip
-            unzip -q model-ar.zip
-            cd "${{ github.workspace }}"
-            mkdir -p app/src/main/assets/model-ar
-            cp -r /tmp/vosk/vosk-model-ar-mgb2-0.4/* app/src/main/assets/model-ar/
-            python3 -c "import uuid; open('app/src/main/assets/model-ar/uuid','w').write(str(uuid.uuid4()))"
-            rm -rf /tmp/vosk
+          mkdir -p app/libs app/src/main/assets/asr-quran
+          if [ ! -f "app/libs/sherpa-onnx-2.0.4.aar" ]; then
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+              -o app/libs/sherpa-onnx-2.0.4.aar
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/model.int8.onnx" ]; then
+            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/model.int8.onnx" \
+              -o app/src/main/assets/asr-quran/model.int8.onnx
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/tokens.txt" ]; then
+            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/tokens.txt" \
+              -o app/src/main/assets/asr-quran/tokens.txt
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
+            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/spelling.json" \
+              -o app/src/main/assets/asr-quran/spelling.json || true
           fi
 
       - name: Set up JDK 17
