@@ -36,6 +36,9 @@ jobs:
             fi
             rm -rf _extracted_tmp
 
+            # Remove obsolete legacy files from older versions
+            rm -f app/src/main/java/com/qurani/app/voice/VoskRecitationEngine.kt
+
             if [ "${{ github.ref }}" = "refs/heads/main" ] && [ "${{ github.event_name }}" != "pull_request" ]; then
               git config user.name "github-actions[bot]"
               git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -57,8 +60,8 @@ jobs:
 
       - name: Auto-Increment Version & Verify Consistency
         run: |
-          NEW_CODE=$((4 + ${{ github.run_number }}))
-          NEW_NAME="4.0.${{ github.run_number }}"
+          NEW_CODE=$((5 + ${{ github.run_number }}))
+          NEW_NAME="4.1.${{ github.run_number }}"
 
           cat <<EOF > VERSION
           VERSION_CODE=$NEW_CODE
@@ -94,21 +97,26 @@ jobs:
             curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/ar.muyassar" -o app/src/main/assets/quran/tafsir_muyassar.json || true
           fi
 
-      - name: Download Official Mushaf Fonts (KFGQPC Uthmanic Hafs, Amiri Quran & IBM Plex Arabic)
+      - name: Download Official Mushaf Fonts (KFGQPC Uthmanic Hafs, AmiriQuran & IBM Plex Arabic)
         run: |
           mkdir -p app/src/main/assets/fonts
-          curl -fsSL --retry 3 "https://github.com/dzwdev/mushaf_almadinah/raw/main/UthmanicHafs1%20Ver18.ttf" \
-            -o app/src/main/assets/fonts/uthmanic_hafs.ttf \
+          curl -fsSL --retry 3 "https://github.com/aliftype/amiri/raw/0.113/AmiriQuran.ttf" \
+            -o app/src/main/assets/fonts/amiri_quran.ttf \
             || curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" \
+            -o app/src/main/assets/fonts/amiri_quran.ttf || true
+
+          curl -fsSL --retry 3 "https://github.com/dzwdev/mushaf_almadinah/raw/main/UthmanicHafs1%20Ver18.ttf" \
             -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
-          if [ ! -f "app/src/main/assets/fonts/amiri_quran.ttf" ]; then
-            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" \
-              -o app/src/main/assets/fonts/amiri_quran.ttf || true
+
+          if [ ! -s "app/src/main/assets/fonts/uthmanic_hafs.ttf" ] || [ $(wc -c < app/src/main/assets/fonts/uthmanic_hafs.ttf) -lt 50000 ]; then
+            cp -f app/src/main/assets/fonts/amiri_quran.ttf app/src/main/assets/fonts/uthmanic_hafs.ttf || true
           fi
+
           if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
             curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
               -o app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf || true
           fi
+          ls -lh app/src/main/assets/fonts/
 
       - name: Download Offline Juz 29 & 30 MP3 Audio (Surahs 67-114)
         run: |
