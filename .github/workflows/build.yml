@@ -1,0 +1,150 @@
+name: Build & Auto-Release Qurani Android
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Extract ZIP Archive if Present
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ] && [ ! -f "app/build.gradle.kts" ]; then
+            echo "Extracting $ZIP_FILE..."
+            unzip -q -o "$ZIP_FILE" -d _extracted_tmp
+            if [ -f "_extracted_tmp/app/build.gradle.kts" ]; then
+              cp -rf _extracted_tmp/. .
+            else
+              SUBDIR=$(find _extracted_tmp -mindepth 1 -maxdepth 1 -type d | head -n 1)
+              if [ -n "$SUBDIR" ] && [ -f "$SUBDIR/app/build.gradle.kts" ]; then
+                cp -rf "$SUBDIR"/. .
+              fi
+            fi
+            rm -rf _extracted_tmp
+          fi
+
+          if [ ! -f "app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle.kts not found after extraction!"
+            exit 1
+          fi
+
+      - name: Auto-Increment Version & Verify Consistency
+        run: |
+          NEW_CODE=${{ github.run_number }}
+          NEW_NAME="1.0.${{ github.run_number }}"
+
+          cat <<EOF > VERSION
+          VERSION_CODE=$NEW_CODE
+          VERSION_NAME=$NEW_NAME
+          EOF
+
+          sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" gradle.properties
+          sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$NEW_NAME/" gradle.properties
+
+          grep -q "^VERSION_CODE=$NEW_CODE$" gradle.properties || echo "VERSION_CODE=$NEW_CODE" >> gradle.properties
+          grep -q "^VERSION_NAME=$NEW_NAME$" gradle.properties || echo "VERSION_NAME=$NEW_NAME" >> gradle.properties
+
+          source VERSION
+          PROP_CODE=$(grep '^VERSION_CODE=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          PROP_NAME=$(grep '^VERSION_NAME=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          if [ "$VERSION_CODE" != "$PROP_CODE" ] || [ "$VERSION_NAME" != "$PROP_NAME" ]; then
+            echo "ERROR: Version mismatch!"
+            exit 1
+          fi
+
+          echo "Auto-updated version -> Code: $VERSION_CODE | Name: $VERSION_NAME"
+          echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
+          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
+
+      - name: Download Full Quran Data (Uthmani + Saheeh International)
+        run: |
+          mkdir -p app/src/main/assets/quran
+          if [ ! -f "app/src/main/assets/quran/quran_uthmani.json" ]; then
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/quran-uthmani" -o app/src/main/assets/quran/quran_uthmani.json
+          fi
+          if [ ! -f "app/src/main/assets/quran/quran_en.json" ]; then
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/en.sahih" -o app/src/main/assets/quran/quran_en.json
+          fi
+
+      - name: Download Embedded Uthmanic & UI Arabic Fonts
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          if [ ! -f "app/src/main/assets/fonts/uthmanic_hafs.ttf" ]; then
+            curl -fsSL --retry 3 "https://cdn.jsdelivr.net/gh/thetruetruth/quran-data-kfgqpc@main/hafs-smart/font/hafssmart.8.ttf" \
+              -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+          fi
+          if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
+              -o app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf || true
+          fi
+
+      - name: Download Offline Vosk Arabic Model
+        run: |
+          if [ ! -d "app/src/main/assets/model-ar/am" ]; then
+            mkdir -p /tmp/vosk && cd /tmp/vosk
+            curl -fsSL --retry 3 "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip" -o model-ar.zip
+            unzip -q model-ar.zip
+            cd "${{ github.workspace }}"
+            mkdir -p app/src/main/assets/model-ar
+            cp -r /tmp/vosk/vosk-model-ar-mgb2-0.4/* app/src/main/assets/model-ar/
+            python3 -c "import uuid; open('app/src/main/assets/model-ar/uuid','w').write(str(uuid.uuid4()))"
+            rm -rf /tmp/vosk
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK, Release APK, and Release AAB
+        run: |
+          gradle assembleDebug assembleRelease bundleRelease \
+            -PVERSION_CODE=${{ env.VERSION_CODE }} \
+            -PVERSION_NAME=${{ env.VERSION_NAME }} \
+            --no-daemon
+
+      - name: Prepare Release Files
+        run: |
+          mkdir -p release_outputs
+          cp app/build/outputs/apk/debug/app-debug.apk release_outputs/Qurani-v${VERSION_NAME}-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release_outputs/Qurani-v${VERSION_NAME}-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab release_outputs/Qurani-v${VERSION_NAME}-release.aab
+          ls -lh release_outputs
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qurani-v${{ env.VERSION_NAME }}
+          path: release_outputs/*
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: قرآني Qurani v${{ env.VERSION_NAME }}
+          files: release_outputs/*
+          make_latest: true
+          generate_release_notes: true
