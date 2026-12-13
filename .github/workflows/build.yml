@@ -57,7 +57,7 @@ jobs:
 
       - name: Auto-Increment Version & Verify Consistency
         run: |
-          NEW_CODE=$((1 +${{ github.run_number }}))
+          NEW_CODE=$((1 + ${{ github.run_number }}))
           NEW_NAME="2.0.${{ github.run_number }}"
 
           cat <<EOF > VERSION
@@ -77,7 +77,7 @@ jobs:
             exit 1
           fi
 
-          echo "Auto-updated version -> Code: $VERSION_CODE \vert{} Name:$VERSION_NAME"
+          echo "Auto-updated version -> Code: $VERSION_CODE | Name: $VERSION_NAME"
           echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
           echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
 
@@ -91,4 +91,86 @@ jobs:
             curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/en.sahih" -o app/src/main/assets/quran/quran_en.json
           fi
           if [ ! -f "app/src/main/assets/quran/tafsir_muyassar.json" ]; then
-            curl -fsSL --retry 3 
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/ar.muyassar" -o app/src/main/assets/quran/tafsir_muyassar.json || true
+          fi
+
+      - name: Download Embedded Uthmanic & UI Arabic Fonts
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          if [ ! -f "app/src/main/assets/fonts/uthmanic_hafs.ttf" ]; then
+            curl -fsSL --retry 3 "https://cdn.jsdelivr.net/gh/thetruetruth/quran-data-kfgqpc@main/hafs-smart/font/hafssmart.8.ttf" \
+              -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+          fi
+          if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
+              -o app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf || true
+          fi
+
+      - name: Download Offline Juz 29 & 30 MP3 Audio (Surahs 67-114)
+        run: |
+          mkdir -p app/src/main/assets/audio
+          seq 67 114 | xargs -P 8 -I {} bash -c '
+            num=$(printf "%03d" {})
+            if [ ! -f "app/src/main/assets/audio/${num}.mp3" ]; then
+              curl -fsSL --retry 2 "https://server8.mp3quran.net/afs/${num}.mp3" \
+                -o "app/src/main/assets/audio/${num}.mp3" || rm -f "app/src/main/assets/audio/${num}.mp3"
+            fi
+          '
+
+      - name: Download Offline Vosk Arabic Model
+        run: |
+          if [ ! -d "app/src/main/assets/model-ar/am" ]; then
+            mkdir -p /tmp/vosk && cd /tmp/vosk
+            curl -fsSL --retry 3 "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip" -o model-ar.zip
+            unzip -q model-ar.zip
+            cd "${{ github.workspace }}"
+            mkdir -p app/src/main/assets/model-ar
+            cp -r /tmp/vosk/vosk-model-ar-mgb2-0.4/* app/src/main/assets/model-ar/
+            python3 -c "import uuid; open('app/src/main/assets/model-ar/uuid','w').write(str(uuid.uuid4()))"
+            rm -rf /tmp/vosk
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK, Release APK, and Release AAB
+        run: |
+          gradle assembleDebug assembleRelease bundleRelease \
+            -PVERSION_CODE=${{ env.VERSION_CODE }} \
+            -PVERSION_NAME=${{ env.VERSION_NAME }} \
+            --no-daemon
+
+      - name: Prepare Release Files
+        run: |
+          mkdir -p release_outputs
+          cp app/build/outputs/apk/debug/app-debug.apk release_outputs/Qurani-v${VERSION_NAME}-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release_outputs/Qurani-v${VERSION_NAME}-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab release_outputs/Qurani-v${VERSION_NAME}-release.aab
+          ls -lh release_outputs
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qurani-v${{ env.VERSION_NAME }}
+          path: release_outputs/*
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: قرآني Qurani v${{ env.VERSION_NAME }}
+          files: release_outputs/*
+          make_latest: true
+          generate_release_notes: true
