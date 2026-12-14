@@ -80,6 +80,7 @@ class SurahAudioDownloader(private val context: Context) {
     fun cancelDownload(surahNumber: Int) {
         jobs.remove(surahNumber)?.cancel()
         _downloadingProgress.value = _downloadingProgress.value - surahNumber
+        DownloadNotificationHelper.cancel(context, 4600 + surahNumber)
     }
 
     fun clearError() {
@@ -126,6 +127,9 @@ class SurahAudioDownloader(private val context: Context) {
                 }
                 val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
                 var downloaded = 0L
+                var lastNotifMs = 0L
+                val notifId = 4600 + surahNumber
+                val notifTitle = "${reciter.nameAr} • سورة $surahNumber"
                 val buf = ByteArray(16 * 1024)
                 conn.inputStream.use { input ->
                     FileOutputStream(tempFile).use { output ->
@@ -136,6 +140,12 @@ class SurahAudioDownloader(private val context: Context) {
                             downloaded += read
                             val prog = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0.02f, 0.99f)
                             _downloadingProgress.value = _downloadingProgress.value + (surahNumber to prog)
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 450L) {
+                                lastNotifMs = now
+                                val pct = (prog * 100f).toInt().coerceIn(0, 99)
+                                DownloadNotificationHelper.showProgress(context, notifId, notifTitle, "$pct%", pct)
+                            }
                         }
                     }
                 }
@@ -143,11 +153,14 @@ class SurahAudioDownloader(private val context: Context) {
                     if (targetFile.exists()) targetFile.delete()
                     tempFile.renameTo(targetFile)
                     _downloadedTick.value += 1
+                    DownloadNotificationHelper.showCompleted(context, notifId, notifTitle, "تم التحميل")
                 } else {
                     tempFile.delete()
+                    DownloadNotificationHelper.cancel(context, notifId)
                 }
             } catch (e: Exception) {
                 runCatching { tempFile.delete() }
+                DownloadNotificationHelper.cancel(context, 4600 + surahNumber)
                 _lastError.value = e.message ?: "Download failed"
             } finally {
                 runCatching { conn?.disconnect() }

@@ -13,7 +13,9 @@ import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
 import com.qurani.app.data.model.ReadingCursorStyle
 import com.qurani.app.data.model.ReadingMode
+import com.qurani.app.data.model.RecitationPace
 import com.qurani.app.data.model.RecitationSettings
+import com.qurani.app.data.model.VerificationLevel
 import com.qurani.app.data.model.TextTone
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -40,6 +42,10 @@ class SettingsDataStore(private val context: Context) {
         val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
         val STRICT_HIFZ_MODE = booleanPreferencesKey("strict_hifz_mode")
         val FAST_RESPONSE_MODE = booleanPreferencesKey("fast_response_mode")
+        val VERIFICATION_LEVEL = stringPreferencesKey("verification_level")
+        val RECITATION_PACE = stringPreferencesKey("recitation_pace")
+        val AUTO_SKIP_MINOR_MISTAKES = booleanPreferencesKey("auto_skip_minor_mistakes")
+        val DOUBLE_TAP_FULLSCREEN = booleanPreferencesKey("double_tap_fullscreen")
         val ERROR_ALERT_ENABLED = booleanPreferencesKey("error_alert_enabled")
         val TAJWEED_COLOURS = booleanPreferencesKey("tajweed_colours")
         val HIFZ_HIDE_MODE = booleanPreferencesKey("hifz_hide_mode")
@@ -56,6 +62,10 @@ class SettingsDataStore(private val context: Context) {
         val AUDIO_LOOP = booleanPreferencesKey("audio_loop")
         val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
         val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
+        val ACTIVE_VOICE_PACK_ID = stringPreferencesKey("active_voice_pack_id")
+        val MADD_DURATION_HINTS = booleanPreferencesKey("madd_duration_hints")
+        val TASHKEEL_FEATURE_FIX = booleanPreferencesKey("tashkeel_feature_fix")
+        val STAY_IN_AYAH_CONTEXT = booleanPreferencesKey("stay_in_ayah_context")
         val KHATMAH_DAILY_PAGES = intPreferencesKey("khatmah_daily_pages")
         val KHATMAH_START_MILLIS = longPreferencesKey("khatmah_start_millis")
         val HIGHLIGHT_COLOR = longPreferencesKey("highlight_color")
@@ -86,6 +96,10 @@ class SettingsDataStore(private val context: Context) {
             noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
             strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: true,
             fastResponseMode = prefs[Keys.FAST_RESPONSE_MODE] ?: true,
+            verificationLevel = prefs[Keys.VERIFICATION_LEVEL]?.let { runCatching { VerificationLevel.valueOf(it) }.getOrNull() } ?: VerificationLevel.BALANCED,
+            recitationPace = prefs[Keys.RECITATION_PACE]?.let { runCatching { RecitationPace.valueOf(it) }.getOrNull() } ?: RecitationPace.BALANCED,
+            autoSkipMinorMistakes = prefs[Keys.AUTO_SKIP_MINOR_MISTAKES] ?: true,
+            doubleTapFullscreenEnabled = prefs[Keys.DOUBLE_TAP_FULLSCREEN] ?: true,
             errorAlertEnabled = prefs[Keys.ERROR_ALERT_ENABLED] ?: true,
             tajweedColours = prefs[Keys.TAJWEED_COLOURS] ?: false,
             hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: false,
@@ -102,6 +116,10 @@ class SettingsDataStore(private val context: Context) {
             audioLoop = prefs[Keys.AUDIO_LOOP] ?: false,
             selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "afs",
             downloadWifiOnly = prefs[Keys.DOWNLOAD_WIFI_ONLY] ?: false,
+            activeVoicePackId = prefs[Keys.ACTIVE_VOICE_PACK_ID] ?: "builtin",
+            maddDurationHintsEnabled = prefs[Keys.MADD_DURATION_HINTS] ?: true,
+            tashkeelFeatureFix = prefs[Keys.TASHKEEL_FEATURE_FIX] ?: true,
+            stayInAyahContext = prefs[Keys.STAY_IN_AYAH_CONTEXT] ?: true,
             khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
             khatmahStartMillis = prefs[Keys.KHATMAH_START_MILLIS] ?: 0L,
             highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF3E7BFA,
@@ -139,6 +157,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.NOISE_SUPPRESSION] = next.noiseSuppressionEnabled
             prefs[Keys.STRICT_HIFZ_MODE] = next.strictHifzMode
             prefs[Keys.FAST_RESPONSE_MODE] = next.fastResponseMode
+            prefs[Keys.VERIFICATION_LEVEL] = next.verificationLevel.name
+            prefs[Keys.RECITATION_PACE] = next.recitationPace.name
+            prefs[Keys.AUTO_SKIP_MINOR_MISTAKES] = next.autoSkipMinorMistakes
+            prefs[Keys.DOUBLE_TAP_FULLSCREEN] = next.doubleTapFullscreenEnabled
             prefs[Keys.ERROR_ALERT_ENABLED] = next.errorAlertEnabled
             prefs[Keys.TAJWEED_COLOURS] = next.tajweedColours
             prefs[Keys.HIFZ_HIDE_MODE] = next.hifzHideMode
@@ -155,6 +177,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.AUDIO_LOOP] = next.audioLoop
             prefs[Keys.SELECTED_RECITER_ID] = next.selectedReciterId
             prefs[Keys.DOWNLOAD_WIFI_ONLY] = next.downloadWifiOnly
+            prefs[Keys.ACTIVE_VOICE_PACK_ID] = next.activeVoicePackId
+            prefs[Keys.MADD_DURATION_HINTS] = next.maddDurationHintsEnabled
+            prefs[Keys.TASHKEEL_FEATURE_FIX] = next.tashkeelFeatureFix
+            prefs[Keys.STAY_IN_AYAH_CONTEXT] = next.stayInAyahContext
             prefs[Keys.KHATMAH_DAILY_PAGES] = next.khatmahDailyPages
             prefs[Keys.KHATMAH_START_MILLIS] = next.khatmahStartMillis
             prefs[Keys.HIGHLIGHT_COLOR] = next.highlightColorArgb

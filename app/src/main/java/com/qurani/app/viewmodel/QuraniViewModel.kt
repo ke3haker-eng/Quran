@@ -25,10 +25,17 @@ import com.qurani.app.data.model.RecitationSettings
 import com.qurani.app.data.model.Surah
 import com.qurani.app.data.model.TextTone
 import com.qurani.app.voice.DailyReminderWorker
+import com.qurani.app.voice.AVAILABLE_RECITERS
 import com.qurani.app.voice.OfflineAudioPlayer
+import com.qurani.app.voice.ReciterInfo
 import com.qurani.app.voice.SherpaRecitationEngine
 import com.qurani.app.voice.SurahAudioDownloader
+import com.qurani.app.voice.AVAILABLE_VOICE_PACKS
 import com.qurani.app.voice.VoiceEngineState
+import com.qurani.app.voice.VoiceEngineType
+import com.qurani.app.voice.VoicePackDownloader
+import com.qurani.app.voice.VoicePackProgress
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +55,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val speechEngine = SherpaRecitationEngine(application)
     private val audioPlayer = OfflineAudioPlayer(application)
     private val audioDownloader = SurahAudioDownloader(application)
+    private val voicePackDownloader = VoicePackDownloader(application)
     private val matcher = WordMatcher(lookaheadWindow = 8)
 
     val settings: StateFlow<RecitationSettings> = settingsStore.settingsFlow
@@ -69,10 +77,19 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val voiceState: StateFlow<VoiceEngineState> = speechEngine.state
+    val voiceEngineDiagnostics: StateFlow<String> = speechEngine.engineDiagnostics
+    val voiceEngineErrorDetail: StateFlow<String?> = speechEngine.lastErrorDetail
     val playingSurah: StateFlow<Int?> = audioPlayer.playingSurah
+    val playingReciterId: StateFlow<String> = audioPlayer.playingReciterId
+    val audioIsPaused: StateFlow<Boolean> = audioPlayer.isPaused
+    val audioPositionMs: StateFlow<Long> = audioPlayer.playbackPositionMs
+    val audioDurationMs: StateFlow<Long> = audioPlayer.playbackDurationMs
     val downloadingProgress: StateFlow<Map<Int, Float>> = audioDownloader.downloadingProgress
     val audioDownloadedTick: StateFlow<Int> = audioDownloader.downloadedTick
     val audioDownloadError: StateFlow<String?> = audioDownloader.lastError
+    val voicePackStates: StateFlow<Map<String, VoicePackProgress>> = voicePackDownloader.packStates
+    val voicePackInstalledTick: StateFlow<Int> = voicePackDownloader.installedTick
+    val voicePackDownloadError: StateFlow<String?> = voicePackDownloader.lastError
 
     private val _surahs = MutableStateFlow<List<Surah>>(emptyList())
     val surahs: StateFlow<List<Surah>> = _surahs.asStateFlow()
@@ -128,7 +145,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             _pages.value = repository.getPagesList()
             val savedPage = settings.value.lastPage.coerceIn(1, (_pages.value.size).coerceAtLeast(1))
             _currentPageNumber.value = savedPage
-            speechEngine.initModel("asr-quran")
+            initActiveVoicePack(settings.value.activeVoicePackId)
         }
 
         viewModelScope.launch {
@@ -139,7 +156,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            speechEngine.partialTranscript.collect { spoken ->
+            speechEngine.partialTranscript.distinctUntilChanged().collect { spoken ->
                 if (spoken.isBlank()) return@collect
                 _lastHeardText.value = spoken
                 val tokens = repository.getAllTokens()
@@ -166,7 +183,9 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     sensitivityThreshold = cfg.trackingSensitivity,
                     lockSurahNoJump = effectiveLockSurah,
                     strictHifzMode = effectiveStrictHifz,
-                    maxReachedHifzIndex = maxReachedHifzIndex
+                    maxReachedHifzIndex = maxReachedHifzIndex,
+                    verificationLevel = cfg.verificationLevel,
+                    stayInAyahContext = cfg.stayInAyahContext
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
@@ -192,15 +211,15 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                             autoLockSurahCandidate = matchedTok.surahNumber
                             autoLockConsecutiveHits = 1
                         }
-                        if (autoLockConsecutiveHits >= 4) {
+                        if (autoLockConsecutiveHits >= 6) {
                             _isAutoLockedSurah.value = true
                         }
                     }
                 }
 
-                if (result.mistakeAlert != null && cfg.errorAlertEnabled) {
+                if (result.mistakeAlert != null) {
                     val nowMs = System.currentTimeMillis()
-                    if (pendingMistakeIndex == result.mistakeAlert.wordGlobalIndex && (nowMs - pendingMistakeTimeMs) <= 2200L) {
+                    if (pendingMistakeIndex == result.mistakeAlert.wordGlobalIndex && (nowMs - pendingMistakeTimeMs) <= 2400L) {
                         pendingMistakeHits++
                     } else {
                         pendingMistakeIndex = result.mistakeAlert.wordGlobalIndex
@@ -208,7 +227,26 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     pendingMistakeTimeMs = nowMs
 
-                    if (pendingMistakeHits >= 2) {
+                    if (cfg.autoSkipMinorMistakes && pendingMistakeHits >= 3) {
+                        val skipIdx = result.mistakeAlert.wordGlobalIndex.coerceIn(0, tokens.lastIndex)
+                        val skipTok = tokens[skipIdx]
+                        _activeWordGlobalIndex.value = skipIdx
+                        if (cfg.hifzHideMode) {
+                            _revealedHifzIndices.value = _revealedHifzIndices.value + skipIdx
+                        }
+                        if (cfg.showMistakes) {
+                            _missedWordIndices.value = _missedWordIndices.value + skipIdx
+                        }
+                        if (effectiveStrictHifz && skipIdx > maxReachedHifzIndex) {
+                            maxReachedHifzIndex = skipIdx
+                        }
+                        _mistakeAlert.value = null
+                        pendingMistakeHits = 0
+                        pendingMistakeIndex = -1
+                        if (cfg.followRecitation && skipTok.pageNumber != _currentPageNumber.value) {
+                            _currentPageNumber.value = skipTok.pageNumber
+                        }
+                    } else if (cfg.errorAlertEnabled && pendingMistakeHits >= 2) {
                         _mistakeAlert.value = result.mistakeAlert.copy(isHifzMasked = effectiveStrictHifz)
                         mistakeAutoHideJob?.cancel()
                         mistakeAutoHideJob = viewModelScope.launch {
@@ -504,10 +542,91 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearAudioDownloadError() = audioDownloader.clearError()
 
-    fun toggleSurahAudio(surahNumber: Int) =
-        audioPlayer.toggleSurah(surahNumber, settings.value.selectedReciterId)
+    private fun resolveActivePackSpec(requestedId: String) =
+        AVAILABLE_VOICE_PACKS.firstOrNull { it.id == requestedId && voicePackDownloader.isPackInstalled(it.id) }
+            ?: AVAILABLE_VOICE_PACKS.first()
+
+    private fun initActiveVoicePack(requestedId: String) {
+        val spec = resolveActivePackSpec(requestedId)
+        val packDir = if (spec.isBuiltIn) null else voicePackDownloader.getPackDir(spec.id)
+        speechEngine.initModel(
+            modelDir = "asr-quran",
+            packId = spec.id,
+            packDir = packDir,
+            engineType = spec.engineType
+        )
+    }
+
+    fun downloadOrResumeVoicePack(packId: String, wifiRequiredMsg: String) {
+        voicePackDownloader.downloadOrResumePack(
+            packId = packId,
+            wifiOnly = settings.value.downloadWifiOnly,
+            wifiRequiredMsg = wifiRequiredMsg,
+            isArabic = settings.value.language == AppLanguage.AR
+        )
+    }
+
+    fun pauseVoicePackDownload(packId: String) = voicePackDownloader.pauseDownload(packId)
+    fun cancelVoicePackDownload(packId: String) = voicePackDownloader.cancelDownload(packId)
+
+    fun deleteVoicePack(packId: String) {
+        if (settings.value.activeVoicePackId == packId) {
+            activateVoicePack("builtin")
+        }
+        voicePackDownloader.deletePack(packId)
+    }
+
+    fun activateVoicePack(packId: String) {
+        val spec = AVAILABLE_VOICE_PACKS.firstOrNull { it.id == packId } ?: return
+        if (!spec.isBuiltIn && !voicePackDownloader.isPackInstalled(packId)) return
+        val wasListening = voiceState.value is VoiceEngineState.Listening
+        if (wasListening) stopRecitation()
+        updateSettings { it.copy(activeVoicePackId = spec.id) }
+        initActiveVoicePack(spec.id)
+    }
+
+    fun getTotalVoicePacksMb(): Float = voicePackDownloader.getTotalInstalledPacksMb()
+    fun clearVoicePackError() = voicePackDownloader.clearError()
+
+    fun getAvailableRecitersForSurah(surahNumber: Int): List<ReciterInfo> =
+        audioPlayer.getAvailableRecitersForSurah(surahNumber)
+
+    fun toggleSurahAudio(surahNumber: Int) {
+        val surahName = _surahs.value.firstOrNull { it.number == surahNumber }?.nameAr ?: "سورة $surahNumber"
+        val recId = settings.value.selectedReciterId
+        val recName = AVAILABLE_RECITERS.firstOrNull { it.id == recId }?.nameAr ?: ""
+        audioPlayer.toggleSurah(surahNumber, recId, surahName, recName)
+    }
+
+    fun toggleAudioPauseResume() = audioPlayer.togglePauseResume()
+
+    fun seekAudioTo(positionMs: Long) = audioPlayer.seekTo(positionMs)
+
+    fun seekAudioBy(deltaMs: Long) = audioPlayer.seekBy(deltaMs)
+
+    fun switchAudioReciter(reciterId: String) {
+        val surah = playingSurah.value ?: return
+        val surahName = _surahs.value.firstOrNull { it.number == surah }?.nameAr ?: "سورة $surah"
+        val recName = AVAILABLE_RECITERS.firstOrNull { it.id == reciterId }?.nameAr ?: ""
+        updateSettings { it.copy(selectedReciterId = reciterId) }
+        audioPlayer.switchReciter(reciterId, surahName, recName)
+    }
 
     fun stopAudio() = audioPlayer.stop()
+
+    fun toggleManualSurahLock() {
+        val currentlyLocked = settings.value.lockSurahNoJump || _isAutoLockedSurah.value
+        if (currentlyLocked) {
+            _isAutoLockedSurah.value = false
+            autoLockConsecutiveHits = 0
+            autoLockSurahCandidate = -1
+            updateSettings { it.copy(lockSurahNoJump = false) }
+        } else {
+            updateSettings { it.copy(lockSurahNoJump = true) }
+        }
+        pendingMistakeIndex = -1
+        pendingMistakeHits = 0
+    }
 
     fun toggleRecitation() {
         if (voiceState.value is VoiceEngineState.Listening) {
@@ -531,10 +650,16 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             maxReachedHifzIndex = _activeWordGlobalIndex.value
             pendingMistakeIndex = -1
             pendingMistakeHits = 0
+            val resolvedPack = resolveActivePackSpec(settings.value.activeVoicePackId)
+            val packDir = if (resolvedPack.isBuiltIn) null else voicePackDownloader.getPackDir(resolvedPack.id)
             speechEngine.startListening(
                 modelDir = "asr-quran",
+                packId = resolvedPack.id,
+                packDir = packDir,
+                engineType = resolvedPack.engineType,
                 noiseSuppressionEnabled = settings.value.noiseSuppressionEnabled,
-                fastResponseMode = settings.value.fastResponseMode
+                fastResponseMode = settings.value.fastResponseMode,
+                recitationPace = settings.value.recitationPace
             )
         }
     }
@@ -617,6 +742,6 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         speechEngine.release()
-        audioPlayer.stop()
+        audioPlayer.release()
     }
 }

@@ -53,7 +53,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -93,7 +96,9 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
@@ -124,13 +129,20 @@ import com.qurani.app.data.model.PageTheme
 import com.qurani.app.data.model.QuranPage
 import com.qurani.app.data.model.ReadingCursorStyle
 import com.qurani.app.data.model.ReadingMode
+import com.qurani.app.data.model.RecitationPace
+import com.qurani.app.data.model.VerificationLevel
 import com.qurani.app.data.model.RecitationSettings
 import com.qurani.app.data.model.Surah
 import com.qurani.app.data.model.TextTone
 import com.qurani.app.data.model.ThemeColors
 import com.qurani.app.ui.i18n.AppStrings
 import com.qurani.app.ui.theme.QuraniFonts
+import com.qurani.app.voice.AVAILABLE_RECITERS
+import com.qurani.app.voice.ReciterInfo
+import com.qurani.app.voice.AVAILABLE_VOICE_PACKS
 import com.qurani.app.voice.VoiceEngineState
+import com.qurani.app.voice.VoicePackDownloadStatus
+import com.qurani.app.voice.VoicePackProgress
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -145,11 +157,27 @@ fun MushafScreen(
     missedWordIndices: Set<Int>,
     revealedHifzIndices: Set<Int>,
     playingSurah: Int?,
+    playingReciterId: String = "afs",
+    audioIsPaused: Boolean = false,
+    audioPositionMs: Long = 0L,
+    audioDurationMs: Long = 0L,
+    getAvailableRecitersForSurah: (Int) -> List<ReciterInfo> = { emptyList() },
     hasOfflineAudio: (Int) -> Boolean,
     downloadingProgress: Map<Int, Float> = emptyMap(),
     audioDownloadedTick: Int = 0,
     onDownloadSurah: (Int) -> Unit = {},
     onCancelDownload: (Int) -> Unit = {},
+    voicePackStates: Map<String, VoicePackProgress> = emptyMap(),
+    voicePackDownloadError: String? = null,
+    voiceEngineDiagnostics: String = "",
+    voiceEngineErrorDetail: String? = null,
+    totalVoicePacksMb: Float = 0f,
+    onDownloadOrResumeVoicePack: (String) -> Unit = {},
+    onPauseVoicePackDownload: (String) -> Unit = {},
+    onCancelVoicePackDownload: (String) -> Unit = {},
+    onDeleteVoicePack: (String) -> Unit = {},
+    onActivateVoicePack: (String) -> Unit = {},
+    onClearVoicePackError: () -> Unit = {},
     settings: RecitationSettings,
     themeColors: ThemeColors,
     strings: AppStrings,
@@ -168,6 +196,13 @@ fun MushafScreen(
     onWordTapped: (Int, Int, Int, Int) -> Unit,
     onHintNextWord: () -> Unit,
     onUnlockAutoSurah: () -> Unit = {},
+    onToggleManualSurahLock: () -> Unit = {},
+    onToggleAudioPauseResume: () -> Unit = {},
+    onSeekAudioTo: (Long) -> Unit = {},
+    onSeekAudioBy: (Long) -> Unit = {},
+    onSwitchAudioReciter: (String) -> Unit = {},
+    onStopAudio: () -> Unit = {},
+    onControlsVisibilityChanged: (Boolean) -> Unit = {},
     onDismissMistakeAlert: () -> Unit,
     onToggleBookmark: (Ayah) -> Unit,
     onSaveAyahNote: (Ayah, String) -> Unit,
@@ -189,6 +224,7 @@ fun MushafScreen(
     var showDisplaySheet by remember { mutableStateOf(false) }
     var showQuickJumpSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
+    var showVoiceErrorDialog by remember { mutableStateOf(false) }
     var selectedAyahForTafsir by remember { mutableStateOf<Ayah?>(null) }
 
     LaunchedEffect(mistakeAlert) {
@@ -228,10 +264,29 @@ fun MushafScreen(
         }
     }
 
+    LaunchedEffect(controlsVisible) {
+        onControlsVisibilityChanged(controlsVisible)
+    }
+
     val currentPage = pages.getOrNull(if (isWideScreen && pages.size >= 2) pagerState.currentPage * 2 else pagerState.currentPage)
     val useArabicHeader = settings.arabicPageHeadings
-    val currentSurahNum = currentPage?.primarySurahNumber ?: 1
+    val pageSurahs = remember(currentPage) { currentPage?.ayahs?.map { it.surahNumber }?.distinct().orEmpty() }
+    var selectedSurahOnPage by remember(currentPage?.pageNumber) {
+        mutableIntStateOf(currentPage?.primarySurahNumber ?: 1)
+    }
+    LaunchedEffect(activeWordGlobalIndex) {
+        if (activeWordGlobalIndex >= 0 && currentPage != null) {
+            val activeAyah = currentPage.ayahs.firstOrNull { ay ->
+                ay.words.any { it.globalIndex == activeWordGlobalIndex }
+            }
+            if (activeAyah != null) {
+                selectedSurahOnPage = activeAyah.surahNumber
+            }
+        }
+    }
+    val currentSurahNum = if (selectedSurahOnPage in pageSurahs) selectedSurahOnPage else (currentPage?.primarySurahNumber ?: 1)
     val surahMap = remember(surahs) { surahs.associateBy { it.number } }
+    val activeSurahObj = surahMap[currentSurahNum]
     val bookmarkedKeys = remember(bookmarks) { bookmarks.map { it.ayahKey }.toSet() }
     val notedKeys = remember(ayahNotes) { ayahNotes.map { it.ayahKey }.toSet() }
 
@@ -239,15 +294,19 @@ fun MushafScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(themeColors.background)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (settings.hideControlsWhileReading) {
-                    controlsVisible = !controlsVisible
-                } else {
-                    controlsVisible = true
-                }
+            .pointerInput(settings.doubleTapFullscreenEnabled, settings.hideControlsWhileReading) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (settings.doubleTapFullscreenEnabled) {
+                            controlsVisible = !controlsVisible
+                        }
+                    },
+                    onTap = {
+                        if (settings.hideControlsWhileReading) {
+                            controlsVisible = !controlsVisible
+                        }
+                    }
+                )
             }
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -273,7 +332,12 @@ fun MushafScreen(
                                     activeWordGlobalIndex = activeWordGlobalIndex,
                                     missedWordIndices = missedWordIndices,
                                     revealedHifzIndices = revealedHifzIndices,
-                                    onWordTapped = onWordTapped,
+                                    onWordTapped = { gIdx, pNum, sNum, aNum ->
+                                        selectedSurahOnPage = sNum
+                                        onWordTapped(gIdx, pNum, sNum, aNum)
+                                    },
+                                    onSurahBannerTapped = { sNum -> selectedSurahOnPage = sNum },
+                                    onDoubleTapPage = { if (settings.doubleTapFullscreenEnabled) controlsVisible = !controlsVisible },
                                     isLandscape = isLandscape,
                                     isDualSpread = isWideScreen,
                                     onToggleDualSpread = { landscapeTwoPageSpread = it },
@@ -302,7 +366,12 @@ fun MushafScreen(
                                     activeWordGlobalIndex = activeWordGlobalIndex,
                                     missedWordIndices = missedWordIndices,
                                     revealedHifzIndices = revealedHifzIndices,
-                                    onWordTapped = onWordTapped,
+                                    onWordTapped = { gIdx, pNum, sNum, aNum ->
+                                        selectedSurahOnPage = sNum
+                                        onWordTapped(gIdx, pNum, sNum, aNum)
+                                    },
+                                    onSurahBannerTapped = { sNum -> selectedSurahOnPage = sNum },
+                                    onDoubleTapPage = { if (settings.doubleTapFullscreenEnabled) controlsVisible = !controlsVisible },
                                     isLandscape = isLandscape,
                                     isDualSpread = isWideScreen,
                                     onToggleDualSpread = { landscapeTwoPageSpread = it },
@@ -327,7 +396,12 @@ fun MushafScreen(
                             activeWordGlobalIndex = activeWordGlobalIndex,
                             missedWordIndices = missedWordIndices,
                             revealedHifzIndices = revealedHifzIndices,
-                            onWordTapped = onWordTapped,
+                            onWordTapped = { gIdx, pNum, sNum, aNum ->
+                                selectedSurahOnPage = sNum
+                                onWordTapped(gIdx, pNum, sNum, aNum)
+                            },
+                            onSurahBannerTapped = { sNum -> selectedSurahOnPage = sNum },
+                            onDoubleTapPage = { if (settings.doubleTapFullscreenEnabled) controlsVisible = !controlsVisible },
                             isLandscape = isLandscape,
                             isDualSpread = isWideScreen,
                             onToggleDualSpread = { landscapeTwoPageSpread = it },
@@ -363,17 +437,18 @@ fun MushafScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = if (useArabicHeader) {
-                                    currentPage?.primarySurahNameAr ?: ""
+                                    activeSurahObj?.nameAr ?: (currentPage?.primarySurahNameAr ?: "")
                                 } else {
-                                    currentPage?.primarySurahNameEn ?: ""
+                                    activeSurahObj?.nameEn ?: (currentPage?.primarySurahNameEn ?: "")
                                 },
                                 color = themeColors.textPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 fontFamily = QuraniFonts.uiArabic(context)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -384,48 +459,74 @@ fun MushafScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        val juzText = if (useArabicHeader) {
-                            "${strings.juzLabel} ${ArabicNormalizer.toArabicIndicDigits(currentPage?.juzNumber ?: 1)}"
+                        if (pageSurahs.size > 1) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(top = 3.dp)
+                            ) {
+                                pageSurahs.forEach { sNum ->
+                                    val sObj = surahMap[sNum]
+                                    val isSel = sNum == currentSurahNum
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSel) themeColors.accent else themeColors.surfaceElevated,
+                                        modifier = Modifier.clickable { selectedSurahOnPage = sNum }
+                                    ) {
+                                        Text(
+                                            text = if (useArabicHeader) (sObj?.nameAr ?: "$sNum") else (sObj?.nameEn ?: "$sNum"),
+                                            color = if (isSel) Color.White else themeColors.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            fontFamily = QuraniFonts.uiArabic(context),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                         } else {
-                            "Juz ${currentPage?.juzNumber ?: 1}"
+                            val juzText = if (useArabicHeader) {
+                                "${strings.juzLabel} ${ArabicNormalizer.toArabicIndicDigits(currentPage?.juzNumber ?: 1)}"
+                            } else {
+                                "Juz ${currentPage?.juzNumber ?: 1}"
+                            }
+                            Text(
+                                text = juzText,
+                                color = themeColors.textSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
                         }
-                        Text(
-                            text = juzText,
-                            color = themeColors.textSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = QuraniFonts.uiArabic(context)
-                        )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isAutoLockedSurah && isListening) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = themeColors.accent.copy(alpha = 0.90f),
-                                modifier = Modifier.clickable { onUnlockAutoSurah() }
+                        val isSurahLocked = settings.lockSurahNoJump || isAutoLockedSurah
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSurahLocked) themeColors.accent.copy(alpha = 0.92f) else themeColors.surfaceElevated,
+                            modifier = Modifier.clickable { onToggleManualSurahLock() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_lock),
-                                        contentDescription = strings.unlockSurahHint,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = strings.surahLockedShort,
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFamily = QuraniFonts.uiArabic(context)
-                                    )
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_lock),
+                                    contentDescription = strings.lockSurahBtnDesc,
+                                    tint = if (isSurahLocked) Color.White else themeColors.textSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (isSurahLocked) strings.surahLockedShort else strings.surahUnlockedShort,
+                                    color = if (isSurahLocked) Color.White else themeColors.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
                             }
                         }
                         val canPlaySurah = remember(currentSurahNum, settings.selectedReciterId, audioDownloadedTick) {
@@ -621,6 +722,187 @@ fun MushafScreen(
             )
         }
 
+        // Floating Mini Audio Player Bar (Seekbar, +/-10s, Reciter Switcher)
+        AnimatedVisibility(
+            visible = playingSurah != null && controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (isLandscape) 64.dp else 156.dp, start = 16.dp, end = 16.dp)
+        ) {
+            val activeAudioSurah = playingSurah ?: 1
+            val audioSurahObj = surahMap[activeAudioSurah]
+            val availableReciters = remember(activeAudioSurah, audioDownloadedTick) {
+                getAvailableRecitersForSurah(activeAudioSurah)
+            }
+            var showReciterMenu by remember { mutableStateOf(false) }
+            val activeReciterObj = AVAILABLE_RECITERS.firstOrNull { it.id == playingReciterId }
+            val durMs = audioDurationMs.coerceAtLeast(1L)
+            val posMs = audioPositionMs.coerceIn(0L, durMs)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = themeColors.surface.copy(alpha = 0.96f),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, themeColors.accent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (useArabicHeader) (audioSurahObj?.nameAr ?: "") else (audioSurahObj?.nameEn ?: ""),
+                                color = themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = themeColors.surfaceElevated,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clickable { showReciterMenu = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (useArabicHeader) (activeReciterObj?.nameAr ?: "") else (activeReciterObj?.nameEn ?: ""),
+                                            color = themeColors.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = QuraniFonts.uiArabic(context)
+                                        )
+                                        if (availableReciters.size > 1) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_chevron_down),
+                                                contentDescription = null,
+                                                tint = themeColors.accent,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showReciterMenu,
+                                    onDismissRequest = { showReciterMenu = false }
+                                ) {
+                                    (if (availableReciters.isNotEmpty()) availableReciters else AVAILABLE_RECITERS).forEach { rec ->
+                                        val isCur = rec.id == playingReciterId
+                                        val isAvail = availableReciters.any { it.id == rec.id }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = (if (useArabicHeader) rec.nameAr else rec.nameEn) +
+                                                        if (isAvail) "" else " (${strings.downloadSurah})",
+                                                    fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (isCur) themeColors.accent else themeColors.textPrimary,
+                                                    fontFamily = QuraniFonts.uiArabic(context)
+                                                )
+                                            },
+                                            onClick = {
+                                                showReciterMenu = false
+                                                if (isAvail) {
+                                                    onSwitchAudioReciter(rec.id)
+                                                } else {
+                                                    onUpdateSettings { it.copy(selectedReciterId = rec.id) }
+                                                    onDownloadSurah(activeAudioSurah)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = themeColors.surfaceElevated,
+                                modifier = Modifier.clickable { onSeekAudioBy(-10_000L) }
+                            ) {
+                                Text(
+                                    text = "-10s",
+                                    color = themeColors.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(onClick = onToggleAudioPauseResume, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    painter = painterResource(if (audioIsPaused) R.drawable.ic_practice else R.drawable.ic_stop),
+                                    contentDescription = null,
+                                    tint = themeColors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = themeColors.surfaceElevated,
+                                modifier = Modifier.clickable { onSeekAudioBy(10_000L) }
+                            ) {
+                                Text(
+                                    text = "+10s",
+                                    color = themeColors.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(onClick = onStopAudio, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = strings.stopAudio,
+                                    tint = themeColors.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = formatAudioTimeMs(posMs),
+                            color = themeColors.textSecondary,
+                            fontSize = 10.sp
+                        )
+                        Slider(
+                            value = posMs.toFloat(),
+                            onValueChange = { onSeekAudioTo(it.toLong()) },
+                            valueRange = 0f..durMs.toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = themeColors.accent,
+                                activeTrackColor = themeColors.accent
+                            ),
+                            modifier = Modifier.weight(1f).height(26.dp)
+                        )
+                        Text(
+                            text = formatAudioTimeMs(durMs),
+                            color = themeColors.textSecondary,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // Bottom Floating Recite / Hint / Search / Tune Pill
         AnimatedVisibility(
             visible = controlsVisible,
@@ -750,11 +1032,17 @@ fun MushafScreen(
                                 )
                             }
                         }
+                        val isEngineError = voiceState is VoiceEngineState.Error
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(24.dp))
-                                .background(themeColors.accent.copy(alpha = 0.14f))
-                                .clickable { onToggleRecite() }
+                                .background(
+                                    if (isEngineError) Color(0xFFE05263).copy(alpha = 0.18f)
+                                    else themeColors.accent.copy(alpha = 0.14f)
+                                )
+                                .clickable {
+                                    if (isEngineError) showVoiceErrorDialog = true else onToggleRecite()
+                                }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -762,16 +1050,16 @@ fun MushafScreen(
                             Icon(
                                 painter = painterResource(R.drawable.ic_mic),
                                 contentDescription = null,
-                                tint = themeColors.accent,
+                                tint = if (isEngineError) Color(0xFFE05263) else themeColors.accent,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
-                                text = if (voiceState is VoiceEngineState.UnpackingModel) {
-                                    strings.loadingModel
-                                } else {
-                                    strings.recite
+                                text = when (voiceState) {
+                                    is VoiceEngineState.UnpackingModel -> strings.loadingModel
+                                    is VoiceEngineState.Error -> strings.voicePackErrorShort
+                                    else -> strings.recite
                                 },
-                                color = themeColors.textPrimary,
+                                color = if (isEngineError) Color(0xFFE05263) else themeColors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = QuraniFonts.uiArabic(context)
@@ -888,6 +1176,70 @@ fun MushafScreen(
             )
         }
 
+        if (showVoiceErrorDialog) {
+            val clipboard = LocalClipboardManager.current
+            val errMsg = voiceEngineErrorDetail
+                ?: (voiceState as? VoiceEngineState.Error)?.message
+                ?: voiceEngineDiagnostics
+            AlertDialog(
+                onDismissRequest = { showVoiceErrorDialog = false },
+                containerColor = themeColors.surface,
+                title = {
+                    Text(
+                        text = strings.voiceDiagnosticsTitle,
+                        color = Color(0xFFE05263),
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFE05263).copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = errMsg,
+                                color = themeColors.textPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = QuraniFonts.uiArabic(context),
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        if (voiceEngineDiagnostics.isNotBlank()) {
+                            Text(
+                                text = voiceEngineDiagnostics,
+                                color = themeColors.textSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (settings.activeVoicePackId != "builtin") {
+                        Button(onClick = {
+                            onActivateVoicePack("builtin")
+                            showVoiceErrorDialog = false
+                        }) {
+                            Text(strings.fallbackBuiltinBtn, fontFamily = QuraniFonts.uiArabic(context))
+                        }
+                    } else {
+                        TextButton(onClick = { showVoiceErrorDialog = false }) {
+                            Text(strings.closeBtnSafe(), color = themeColors.accent, fontFamily = QuraniFonts.uiArabic(context))
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString("$errMsg\n$voiceEngineDiagnostics"))
+                    }) {
+                        Text(strings.copyErrorBtn, color = themeColors.accent, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                }
+            )
+        }
+
         if (showDisplaySheet) {
             ModalBottomSheet(
                 onDismissRequest = { showDisplaySheet = false },
@@ -898,6 +1250,18 @@ fun MushafScreen(
                     settings = settings,
                     themeColors = themeColors,
                     strings = strings,
+                    voicePackStates = voicePackStates,
+                    voicePackDownloadError = voicePackDownloadError,
+                    voiceState = voiceState,
+                    voiceEngineDiagnostics = voiceEngineDiagnostics,
+                    voiceEngineErrorDetail = voiceEngineErrorDetail,
+                    totalVoicePacksMb = totalVoicePacksMb,
+                    onDownloadOrResumeVoicePack = onDownloadOrResumeVoicePack,
+                    onPauseVoicePackDownload = onPauseVoicePackDownload,
+                    onCancelVoicePackDownload = onCancelVoicePackDownload,
+                    onDeleteVoicePack = onDeleteVoicePack,
+                    onActivateVoicePack = onActivateVoicePack,
+                    onClearVoicePackError = onClearVoicePackError,
                     onUpdateSettings = onUpdateSettings,
                     onResetDefaults = onResetDefaults,
                     onClose = { showDisplaySheet = false }
@@ -983,6 +1347,8 @@ private fun MushafPageContent(
     isDualSpread: Boolean = false,
     onToggleDualSpread: (Boolean) -> Unit = {},
     onWordTapped: (Int, Int, Int, Int) -> Unit,
+    onSurahBannerTapped: (Int) -> Unit = {},
+    onDoubleTapPage: () -> Unit = {},
     onAyahLongPress: (Ayah) -> Unit,
     onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit
 ) {
@@ -1132,6 +1498,10 @@ private fun MushafPageContent(
                                     color = themeColors.textPrimary,
                                     fontSize = (effectiveArabicSize * 0.92f).sp,
                                     fontFamily = uthmanicFont,
+                                    letterSpacing = 0.sp,
+                                    style = LocalTextStyle.current.copy(
+                                        fontFeatureSettings = if (settings.tashkeelFeatureFix) "kern, liga, mark, mkmk" else null
+                                    ),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1167,7 +1537,8 @@ private fun MushafPageContent(
                                         activeLineCenterYInPage = blockTopY + localY
                                     },
                                     onWordTapped = onWordTapped,
-                                    onAyahLongPress = onAyahLongPress
+                                    onAyahLongPress = onAyahLongPress,
+                                    onDoubleTapPage = onDoubleTapPage
                                 )
                             }
                         }
@@ -1196,6 +1567,10 @@ private fun MushafPageContent(
                                     color = themeColors.textPrimary,
                                     fontSize = (effectiveArabicSize * 0.9f).sp,
                                     fontFamily = uthmanicFont,
+                                    letterSpacing = 0.sp,
+                                    style = LocalTextStyle.current.copy(
+                                        fontFeatureSettings = if (settings.tashkeelFeatureFix) "kern, liga, mark, mkmk" else null
+                                    ),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1248,7 +1623,11 @@ private fun MushafPageContent(
                                             text = TajweedHighlighter.applyTajweed(token.originalText, settings.tajweedColours),
                                             color = if (isHidden) Color.Transparent else themeColors.textPrimary,
                                             fontSize = effectiveArabicSize.sp,
-                                            fontFamily = uthmanicFont
+                                            fontFamily = uthmanicFont,
+                                            letterSpacing = 0.sp,
+                                            style = LocalTextStyle.current.copy(
+                                                fontFeatureSettings = if (settings.tashkeelFeatureFix) "kern, liga, mark, mkmk" else null
+                                            )
                                         )
                                         if (settings.readingMode == ReadingMode.WORDS) {
                                             Text(
@@ -1335,7 +1714,8 @@ private fun ContinuousMushafAyahBlock(
     revealedHifzIndices: Set<Int>,
     onActiveLineCenterY: (Float) -> Unit = {},
     onWordTapped: (Int, Int, Int, Int) -> Unit,
-    onAyahLongPress: (Ayah) -> Unit
+    onAyahLongPress: (Ayah) -> Unit,
+    onDoubleTapPage: () -> Unit = {}
 ) {
     val ayahLookup = remember(ayahs) {
         ayahs.associateBy { "${it.surahNumber}:${it.numberInSurah}" }
@@ -1503,6 +1883,10 @@ private fun ContinuousMushafAyahBlock(
         fontSize = effectiveArabicSize.sp,
         lineHeight = (effectiveArabicSize * effectiveLineSpacing).sp,
         fontFamily = uthmanicFont,
+        letterSpacing = 0.sp,
+        style = LocalTextStyle.current.copy(
+            fontFeatureSettings = if (settings.tashkeelFeatureFix) "kern, liga, mark, mkmk" else null
+        ),
         textAlign = if (useCentered) TextAlign.Center else TextAlign.Justify,
         onTextLayout = { layoutResult = it },
         modifier = Modifier
@@ -1566,6 +1950,7 @@ private fun ContinuousMushafAyahBlock(
             }
             .pointerInput(annotated) {
                 detectTapGestures(
+                    onDoubleTap = { onDoubleTapPage() },
                     onTap = { pos ->
                         val res = layoutResult ?: return@detectTapGestures
                         val offset = res.getOffsetForPosition(pos)
@@ -1698,17 +2083,85 @@ private fun SurahOrnamentBanner(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DisplayAndRecitationSheet(
     settings: RecitationSettings,
     themeColors: ThemeColors,
     strings: AppStrings,
+    voicePackStates: Map<String, VoicePackProgress>,
+    voicePackDownloadError: String?,
+    voiceState: VoiceEngineState,
+    voiceEngineDiagnostics: String,
+    voiceEngineErrorDetail: String?,
+    totalVoicePacksMb: Float,
+    onDownloadOrResumeVoicePack: (String) -> Unit,
+    onPauseVoicePackDownload: (String) -> Unit,
+    onCancelVoicePackDownload: (String) -> Unit,
+    onDeleteVoicePack: (String) -> Unit,
+    onActivateVoicePack: (String) -> Unit,
+    onClearVoicePackError: () -> Unit,
     onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     var showRecitationSubpage by remember { mutableStateOf(false) }
+    var activeHelpInfo by remember { mutableStateOf<SettingHelpInfo?>(null) }
+    val isAr = settings.language == AppLanguage.AR
+
+    if (activeHelpInfo != null) {
+        val info = activeHelpInfo!!
+        AlertDialog(
+            onDismissRequest = { activeHelpInfo = null },
+            containerColor = themeColors.surface,
+            title = {
+                Text(
+                    text = info.title,
+                    color = themeColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = info.description,
+                        color = themeColors.textPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    if (!info.impact.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = themeColors.surfaceElevated
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = strings.settingHelpImpactPrefix,
+                                    color = themeColors.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                                Text(
+                                    text = info.impact,
+                                    color = themeColors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { activeHelpInfo = null }) {
+                    Text(strings.closeBtnSafe(), color = themeColors.accent, fontFamily = QuraniFonts.uiArabic(context))
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -1903,6 +2356,20 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(pinchToZoomEnabled = c) } }
             )
+            SettingSwitchRow(
+                title = strings.tashkeelFixLabel,
+                subtitle = strings.tashkeelFixDesc,
+                checked = settings.tashkeelFeatureFix,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(tashkeelFeatureFix = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.tashkeelFixLabel,
+                        description = strings.tashkeelFixDesc,
+                        impact = if (isAr) "يحسّن تموضع الحركات وعلامات الوقف في الخط العثماني وأميري قرآن بدون أي تأثير على الأداء." else "Improves diacritic mark positioning in Uthmanic and Amiri fonts with zero performance cost."
+                    )
+                }
+            )
             SettingSliderRow(
                 label = strings.arabicSize,
                 valueText = "${settings.arabicSizeSp.roundToInt()}",
@@ -1973,14 +2440,165 @@ private fun DisplayAndRecitationSheet(
                 }
             }
 
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = themeColors.surfaceElevated
+            ) {
+                Text(
+                    text = strings.longPressHelpHint,
+                    color = themeColors.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+
             // 1. Voice Tracking & AI
             SettingsSectionHeader(title = strings.settingsSectionTracking, themeColors = themeColors)
+
+            // Verification Level (Words Only / Balanced / Tajweed)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            activeHelpInfo = SettingHelpInfo(
+                                title = strings.verificationLevelLabel,
+                                description = if (isAr)
+                                    "يحدد دقة مطابقة التلاوة: (ميسّر) يركز على صحة الكلمة فقط ويتساهل مع تقارب الحروف والأحكام؛ (متوازن) يجمع بين دقة الكلمة والتسامح في الإخفاء والإدغام؛ (أحكام ومخارج) يشدد المطابقة دون تساهل."
+                                else
+                                    "Controls speech matching strictness: Lenient focuses on word correctness only; Balanced tolerates Tajweed merges; Strict requires tight letter accuracy.",
+                                impact = if (isAr)
+                                    "يعدل تلقائياً حساسية المطابقة والتسامح الصوتي، ويعمل جنباً إلى جنب مع شريط الحساسية."
+                                else
+                                    "Automatically tunes matching threshold and phonetic tolerance alongside the Sensitivity slider."
+                            )
+                        }
+                    ),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = strings.verificationLevelLabel,
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(themeColors.surfaceElevated)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        VerificationLevel.LENIENT_WORDS to strings.verificationLenient,
+                        VerificationLevel.BALANCED to strings.verificationBalanced,
+                        VerificationLevel.STRICT_TAJWEED to strings.verificationStrict
+                    ).forEach { (lvl, lbl) ->
+                        val sel = settings.verificationLevel == lvl
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) themeColors.accent else Color.Transparent)
+                                .clickable { onUpdateSettings { it.copy(verificationLevel = lvl) } }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                color = if (sel) Color.White else themeColors.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Recitation Pace (Fast Hadr / Balanced / Slow Tartil)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            activeHelpInfo = SettingHelpInfo(
+                                title = strings.recitationPaceLabel,
+                                description = if (isAr)
+                                    "يضبط طول نافذة الاستماع وسرعة التحليل: (سريعة/حدر) يحدّث كل 190ms لملاحقة القراءة السريعة؛ (متوازنة) للقراءة العادية؛ (بطيئة/مدود) يمدد النافذة إلى 2.25 ثانية حتى لا تنقطع المدود الطويلة."
+                                else
+                                    "Tunes audio window size and decode cadence for Fast (Hadr), Balanced, or Slow (Tartil & long Madd) recitation.",
+                                impact = if (isAr)
+                                    "يعمل مع خيار «استجابة فائقة للكلام» لضبط سرعة التقاط الكلمات."
+                                else
+                                    "Works together with Ultra-Fast Speech Response to tune recognition cadence."
+                            )
+                        }
+                    ),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = strings.recitationPaceLabel,
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(themeColors.surfaceElevated)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        RecitationPace.FAST_HADR to strings.paceFast,
+                        RecitationPace.BALANCED to strings.paceBalanced,
+                        RecitationPace.SLOW_TARTIL to strings.paceSlow
+                    ).forEach { (pace, lbl) ->
+                        val sel = settings.recitationPace == pace
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) themeColors.accent else Color.Transparent)
+                                .clickable { onUpdateSettings { it.copy(recitationPace = pace) } }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                color = if (sel) Color.White else themeColors.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                }
+            }
             SettingSwitchRow(
                 title = strings.followMyRecitation,
                 subtitle = strings.followMyRecitationDesc,
                 checked = settings.followRecitation,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(followRecitation = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(followRecitation = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.followMyRecitation,
+                        description = if (isAr) "يقلب صفحات المصحف ويمرر النص تلقائياً أثناء قراءتك للبقاء على السطر النشط." else strings.followMyRecitationDesc,
+                        impact = if (isAr) "يعتمد على تفعيل «التمرير التلقائي» في قسم الصوت والتمرير." else "Works with Auto-Scroll enabled in Audio & Scrolling."
+                    )
+                }
             )
             SettingSwitchRow(
                 title = strings.fastResponseLabel,
@@ -2001,7 +2619,28 @@ private fun DisplayAndRecitationSheet(
                 subtitle = strings.lockSurahNoJumpDesc,
                 checked = settings.lockSurahNoJump,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(lockSurahNoJump = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(lockSurahNoJump = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.lockSurahNoJump,
+                        description = if (isAr) "يقفل التتبع الصوتي يدوياً داخل السورة الحالية فلا ينتقل لسورة أخرى أبداً عند تشابه الآيات." else strings.lockSurahNoJumpDesc,
+                        impact = if (isAr) "يعطّل القفز بين السور ويتجاوز خيار «القفل التلقائي» أثناء التلاوة." else "Overrides Auto-Lock Surah and disables cross-surah jumps."
+                    )
+                }
+            )
+            SettingSwitchRow(
+                title = strings.stayInAyahContextLabel,
+                subtitle = strings.stayInAyahContextDesc,
+                checked = settings.stayInAyahContext,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(stayInAyahContext = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.stayInAyahContextLabel,
+                        description = strings.stayInAyahContextDesc,
+                        impact = if (isAr) "يعمل في كل من التسميع الغيبي والقراءة العادية لمنع الانتقال المفاجئ عند تشابه الكلمات داخل الصفحة. أوقفه فقط إذا أردت القفز الحر لآية أخرى بالصوت." else "Keeps cursor strictly sequential in both Reading and Hifz modes. Turn off only if you want free voice jumping across ayahs on the page."
+                    )
+                }
             )
             SettingSwitchRow(
                 title = strings.autoLockSurahLabel,
@@ -2017,6 +2656,37 @@ private fun DisplayAndRecitationSheet(
                 range = 0.45f..0.88f,
                 themeColors = themeColors,
                 onValueChange = { v -> onUpdateSettings { it.copy(trackingSensitivity = v) } }
+            )
+            SettingSwitchRow(
+                title = strings.maddHintsLabel,
+                subtitle = strings.maddHintsDesc,
+                checked = settings.maddDurationHintsEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(maddDurationHintsEnabled = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.maddHintsLabel,
+                        description = strings.maddHintsDesc,
+                        impact = if (isAr) "لا يستهلك بطارية أو معالج إضافي لأنه يقرأ التوقيت من نفس مخرجات المحرك." else "Reads CTC timestamps from the active recognizer with zero extra CPU cost."
+                    )
+                }
+            )
+            VoicePacksManagerSection(
+                settings = settings,
+                themeColors = themeColors,
+                strings = strings,
+                voicePackStates = voicePackStates,
+                voicePackDownloadError = voicePackDownloadError,
+                voiceState = voiceState,
+                voiceEngineDiagnostics = voiceEngineDiagnostics,
+                voiceEngineErrorDetail = voiceEngineErrorDetail,
+                totalVoicePacksMb = totalVoicePacksMb,
+                onDownloadOrResume = onDownloadOrResumeVoicePack,
+                onPause = onPauseVoicePackDownload,
+                onCancel = onCancelVoicePackDownload,
+                onDelete = onDeleteVoicePack,
+                onActivate = onActivateVoicePack,
+                onClearError = onClearVoicePackError
             )
 
             HorizontalDivider(color = themeColors.border)
@@ -2035,7 +2705,28 @@ private fun DisplayAndRecitationSheet(
                 subtitle = strings.strictHifzDesc,
                 checked = settings.strictHifzMode,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(strictHifzMode = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(strictHifzMode = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.strictHifzLabel,
+                        description = if (isAr) "يُخفي الكلمة التالية ويمنع القفز للأمام في وضع التسميع حتى تنطق الكلمة الصحيحة أو تطلب تلميحاً." else strings.strictHifzDesc,
+                        impact = if (isAr) "يعمل فقط عند تفعيل «وضع التسميع الغيبي». إذا فعّلت «تجاوز الأخطاء البسيطة»، سيتقدم بعد 3 محاولات عند التعثر." else "Active when Hifz Mode is on; Auto-Skip Slip-ups can still advance after 3 retries."
+                    )
+                }
+            )
+            SettingSwitchRow(
+                title = strings.autoSkipMistakesLabel,
+                subtitle = strings.autoSkipMistakesDesc,
+                checked = settings.autoSkipMinorMistakes,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(autoSkipMinorMistakes = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.autoSkipMistakesLabel,
+                        description = if (isAr) "إذا لم يتعرف المحرك على كلمة واحدة أو أخطأت فيها 3 مرات متتالية، يتجاوزها التطبيق بلطف ويسمح لك بإكمال السورة." else strings.autoSkipMistakesDesc,
+                        impact = if (isAr) "يخفف التشدد في «التحقق الصارم في التسميع الغيبي» حتى لا تتوقف القراءة." else "Softens Strict Hifz Gate so recitation never gets stuck on one word."
+                    )
+                }
             )
             SettingSwitchRow(
                 title = strings.errorAlertLabel,
@@ -2124,6 +2815,20 @@ private fun DisplayAndRecitationSheet(
                 onCheckedChange = { c -> onUpdateSettings { it.copy(arabicPageHeadings = c) } }
             )
             SettingSwitchRow(
+                title = strings.doubleTapFullscreenLabel,
+                subtitle = strings.doubleTapFullscreenDesc,
+                checked = settings.doubleTapFullscreenEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(doubleTapFullscreenEnabled = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.doubleTapFullscreenLabel,
+                        description = if (isAr) "يتيح لك الضغط مرتين سريعاً في أي مكان بالصفحة لإخفاء كل الأشرطة والأزرار والعودة إليها بضغطتين." else strings.doubleTapFullscreenDesc,
+                        impact = null
+                    )
+                }
+            )
+            SettingSwitchRow(
                 title = strings.hideControls,
                 subtitle = strings.hideControlsDesc,
                 checked = settings.hideControlsWhileReading,
@@ -2200,6 +2905,7 @@ private fun DisplayAndRecitationSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingSliderRow(
     label: String,
@@ -2207,12 +2913,19 @@ private fun SettingSliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     themeColors: ThemeColors,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onLongPressHelp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var localValue by remember(value) { mutableFloatStateOf(value) }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onLongPressHelp != null) {
+                    Modifier.combinedClickable(onClick = {}, onLongClick = onLongPressHelp)
+                } else Modifier
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -2247,17 +2960,24 @@ private fun SettingSliderRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingSwitchRow(
     title: String,
     subtitle: String?,
     checked: Boolean,
     themeColors: ThemeColors,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    onLongPressHelp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { onCheckedChange(!checked) },
+                onLongClick = onLongPressHelp
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -2699,5 +3419,389 @@ private fun SettingsSectionHeader(
             fontFamily = QuraniFonts.uiArabic(context),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
+    }
+}
+
+
+private data class SettingHelpInfo(
+    val title: String,
+    val description: String,
+    val impact: String? = null
+)
+
+private fun formatAudioTimeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format("%02d:%02d", mins, secs)
+}
+
+
+@Composable
+private fun VoicePacksManagerSection(
+    settings: RecitationSettings,
+    themeColors: ThemeColors,
+    strings: AppStrings,
+    voicePackStates: Map<String, VoicePackProgress>,
+    voicePackDownloadError: String?,
+    voiceState: VoiceEngineState,
+    voiceEngineDiagnostics: String,
+    voiceEngineErrorDetail: String?,
+    totalVoicePacksMb: Float,
+    onDownloadOrResume: (String) -> Unit,
+    onPause: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onActivate: (String) -> Unit,
+    onClearError: () -> Unit
+) {
+    val context = LocalContext.current
+    val isAr = settings.language == AppLanguage.AR
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(themeColors.surfaceElevated.copy(alpha = 0.65f))
+            .border(1.dp, themeColors.border, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.voicePacksTitle,
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = strings.voicePacksSubtitle,
+                    color = themeColors.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            }
+            if (totalVoicePacksMb > 0.1f) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = themeColors.accent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = String.format("%.1f MB", totalVoicePacksMb),
+                        color = themeColors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        run {
+            val clipboard = LocalClipboardManager.current
+            val errDetail = voiceEngineErrorDetail ?: (voiceState as? VoiceEngineState.Error)?.message
+            val hasErr = !errDetail.isNullOrBlank() || voiceState is VoiceEngineState.Error
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (hasErr) Color(0xFFE05263).copy(alpha = 0.13f) else themeColors.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = strings.voiceDiagnosticsTitle,
+                        color = if (hasErr) Color(0xFFE05263) else themeColors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    if (!errDetail.isNullOrBlank()) {
+                        Text(
+                            text = errDetail,
+                            color = Color(0xFFE05263),
+                            fontSize = 11.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                    if (voiceEngineDiagnostics.isNotBlank()) {
+                        Text(
+                            text = voiceEngineDiagnostics,
+                            color = themeColors.textSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                    if (hasErr) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                clipboard.setText(AnnotatedString("${errDetail ?: ""}\n$voiceEngineDiagnostics"))
+                            }) {
+                                Text(
+                                    text = strings.copyErrorBtn,
+                                    color = themeColors.accent,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                            if (settings.activeVoicePackId != "builtin") {
+                                TextButton(onClick = { onActivate("builtin") }) {
+                                    Text(
+                                        text = strings.fallbackBuiltinBtn,
+                                        color = Color(0xFFE05263),
+                                        fontSize = 11.sp,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!voicePackDownloadError.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFFE05263).copy(alpha = 0.14f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = voicePackDownloadError,
+                        color = Color(0xFFE05263),
+                        fontSize = 11.sp,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onClearError) {
+                        Text(
+                            text = strings.cancelBtn,
+                            color = Color(0xFFE05263),
+                            fontSize = 11.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                }
+            }
+        }
+
+        AVAILABLE_VOICE_PACKS.forEach { pack ->
+            val st = voicePackStates[pack.id] ?: VoicePackProgress(
+                status = if (pack.isBuiltIn) VoicePackDownloadStatus.DOWNLOADED else VoicePackDownloadStatus.NOT_DOWNLOADED
+            )
+            val isActive = settings.activeVoicePackId == pack.id
+            val packName = if (isAr) pack.nameAr else pack.nameEn
+            val packSummary = if (isAr) pack.summaryAr else pack.summaryEn
+            val packEff = if (isAr) pack.effectivenessAr else pack.effectivenessEn
+            val packDraw = if (isAr) pack.drawbacksAr else pack.drawbacksEn
+            val ramNote = if (isAr) pack.ramNoteAr else pack.ramNoteEn
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(themeColors.surface)
+                    .border(
+                        width = if (isActive) 1.5.dp else 1.dp,
+                        color = if (isActive) themeColors.accent else themeColors.border,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = packName,
+                        color = themeColors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = themeColors.surfaceElevated
+                        ) {
+                            Text(
+                                text = if (pack.sizeMb == 0) "0 MB" else "~${pack.sizeMb} MB",
+                                color = themeColors.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = QuraniFonts.uiArabic(context),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (isActive) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = themeColors.accent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = strings.voicePackActiveBadge,
+                                    color = themeColors.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "$packSummary • $ramNote",
+                    color = themeColors.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = "${strings.voicePackEffectivenessLabel} $packEff",
+                    color = Color(0xFF2ECC71),
+                    fontSize = 11.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = "${strings.voicePackDrawbacksLabel} $packDraw",
+                    color = Color(0xFFE6A23C),
+                    fontSize = 11.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+
+                if (st.status == VoicePackDownloadStatus.DOWNLOADING || st.status == VoicePackDownloadStatus.PAUSED) {
+                    val pct = (st.progress * 100f).toInt().coerceIn(0, 100)
+                    val dlMb = String.format("%.1f", st.downloadedBytes / (1024f * 1024f))
+                    val totMb = String.format("%.1f", (st.totalBytes.coerceAtLeast(1L)) / (1024f * 1024f))
+                    LinearProgressIndicator(
+                        progress = { st.progress.coerceIn(0f, 1f) },
+                        color = themeColors.accent,
+                        trackColor = themeColors.surfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                    Text(
+                        text = "$pct% • $dlMb / $totMb MB",
+                        color = themeColors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (st.status) {
+                        VoicePackDownloadStatus.NOT_DOWNLOADED,
+                        VoicePackDownloadStatus.ERROR -> {
+                            Button(
+                                onClick = { onDownloadOrResume(pack.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = strings.voicePackDownloadBtn,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+
+                        VoicePackDownloadStatus.DOWNLOADING -> {
+                            OutlinedButton(
+                                onClick = { onPause(pack.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = strings.voicePackPauseBtn,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                            TextButton(onClick = { onCancel(pack.id) }) {
+                                Text(
+                                    text = strings.voicePackCancelBtn,
+                                    color = Color(0xFFE05263),
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+
+                        VoicePackDownloadStatus.PAUSED -> {
+                            Button(
+                                onClick = { onDownloadOrResume(pack.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = strings.voicePackResumeBtn,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                            TextButton(onClick = { onCancel(pack.id) }) {
+                                Text(
+                                    text = strings.voicePackCancelBtn,
+                                    color = Color(0xFFE05263),
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+
+                        VoicePackDownloadStatus.DOWNLOADED -> {
+                            if (!isActive) {
+                                Button(
+                                    onClick = { onActivate(pack.id) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = strings.voicePackActivateBtn,
+                                        fontSize = 11.sp,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+                            if (!pack.isBuiltIn) {
+                                TextButton(onClick = { onDelete(pack.id) }) {
+                                    Text(
+                                        text = strings.voicePackDeleteBtn,
+                                        color = Color(0xFFE05263),
+                                        fontSize = 11.sp,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

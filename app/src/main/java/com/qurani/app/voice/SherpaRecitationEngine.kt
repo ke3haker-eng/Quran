@@ -9,14 +9,17 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineZipformerCtcModelConfig
+import com.qurani.app.data.model.RecitationPace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -38,78 +42,175 @@ sealed interface VoiceEngineState {
 }
 
 /**
- * Offline Quranic ASR Engine powered by Sherpa-ONNX + Abdou/quran-asr-small (36 MB int8 Zipformer CTC).
- * Uses 16 kHz mono AudioRecord with adaptive noise-floor VAD, pre-roll buffering, and speech-gated decoding
- * so pure silence or ambient hum never triggers false word hallucinations.
+ * Offline Quranic ASR Engine supporting:
+ * - Built-in Sherpa-ONNX Abdou/quran-asr-small (36 MB int8 Zipformer CTC)
+ * - Downloadable Sherpa-ONNX NeMo CTC packs (QuranKarim ~88 MB with full Tashkeel)
+ * - Downloadable ONNX Runtime packs (FastConformer INT8 / Wav2Vec2 CTC INT8)
+ *
+ * Uses a dual-coroutine architecture:
+ * 1) Continuous AudioRecord reader coroutine (zero dropped frames while decoding).
+ * 2) Adaptive sliding-window decoder coroutine tuned for Hadr (fast), Balanced, or Tartil (slow/madd).
  */
 class SherpaRecitationEngine(private val context: Context) {
 
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recognizer: OfflineRecognizer? = null
+    private val onnxEngine = OnnxQuranEngine()
+    private var loadedPackId: String = ""
+    private var loadedEngineType: VoiceEngineType = VoiceEngineType.SHERPA_ZIPFORMER
+
     private var audioRecord: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var recordingJob: Job? = null
-    @Volatile private var pendingTrimConsumed: Boolean = false
+    private var decodeJob: Job? = null
+
+    private val bufferLock = Any()
+    private val ringBuffer = ArrayList<Float>(40000)
+    @Volatile private var hasActiveSpeechForDecode: Boolean = false
+    @Volatile private var speechEndedJustNow: Boolean = false
 
     private val _state = MutableStateFlow<VoiceEngineState>(VoiceEngineState.Idle)
     val state: StateFlow<VoiceEngineState> = _state.asStateFlow()
 
-    private val _partialTranscript = MutableSharedFlow<String>(extraBufferCapacity = 24)
+    private val _partialTranscript = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val partialTranscript: SharedFlow<String> = _partialTranscript.asSharedFlow()
 
-    fun initModel(modelDir: String = "asr-quran", onReady: () -> Unit = {}) {
-        if (recognizer != null) {
+    private val _lastChunkDurationHintMs = MutableStateFlow(0L)
+    val lastChunkDurationHintMs: StateFlow<Long> = _lastChunkDurationHintMs.asStateFlow()
+
+    private val _lastErrorDetail = MutableStateFlow<String?>(null)
+    val lastErrorDetail: StateFlow<String?> = _lastErrorDetail.asStateFlow()
+
+    private val _engineDiagnostics = MutableStateFlow("pack=builtin | status=idle")
+    val engineDiagnostics: StateFlow<String> = _engineDiagnostics.asStateFlow()
+
+    fun initModel(
+        modelDir: String = "asr-quran",
+        packId: String = "builtin",
+        packDir: File? = null,
+        engineType: VoiceEngineType = VoiceEngineType.SHERPA_ZIPFORMER,
+        onReady: () -> Unit = {}
+    ) {
+        val alreadyLoaded = loadedPackId == packId && when (engineType) {
+            VoiceEngineType.SHERPA_ZIPFORMER, VoiceEngineType.SHERPA_NEMO_CTC -> recognizer != null
+            VoiceEngineType.ONNX_FASTCONFORMER, VoiceEngineType.ONNX_WAV2VEC2 -> onnxEngine.isReady()
+        }
+        if (alreadyLoaded) {
             _state.value = VoiceEngineState.Ready
             onReady()
             return
         }
+
         _state.value = VoiceEngineState.UnpackingModel
         engineScope.launch {
-            runCatching {
-                val modelPath = "$modelDir/model.int8.onnx"
-                val tokensPath = "$modelDir/tokens.txt"
-                context.assets.open(modelPath).close()
-                context.assets.open(tokensPath).close()
+            try {
+                _lastErrorDetail.value = null
+                runCatching { recognizer?.release() }
+                recognizer = null
+                onnxEngine.release()
 
-                val config = OfflineRecognizerConfig(
-                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                    modelConfig = OfflineModelConfig(
-                        zipformerCtc = OfflineZipformerCtcModelConfig(model = modelPath),
-                        tokens = tokensPath,
-                        numThreads = 4,
-                        provider = "cpu"
-                    ),
-                    decodingMethod = "greedy_search"
-                )
-                OfflineRecognizer(assetManager = context.assets, config = config)
-            }.onSuccess { loaded ->
-                recognizer = loaded
+                var fileInfo = "assets/asr-quran"
+                when (engineType) {
+                    VoiceEngineType.SHERPA_ZIPFORMER -> {
+                        val modelPath = "$modelDir/model.int8.onnx"
+                        val tokensPath = "$modelDir/tokens.txt"
+                        context.assets.open(modelPath).close()
+                        context.assets.open(tokensPath).close()
+
+                        val config = OfflineRecognizerConfig(
+                            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                            modelConfig = OfflineModelConfig(
+                                zipformerCtc = OfflineZipformerCtcModelConfig(model = modelPath),
+                                tokens = tokensPath,
+                                numThreads = 4,
+                                provider = "cpu"
+                            ),
+                            decodingMethod = "greedy_search"
+                        )
+                        recognizer = OfflineRecognizer(assetManager = context.assets, config = config)
+                    }
+
+                    VoiceEngineType.SHERPA_NEMO_CTC -> {
+                        val dir = requireNotNull(packDir) { "Missing pack directory" }
+                        val modelFile = File(dir, "model.onnx")
+                        val tokensFile = File(dir, "tokens.txt")
+                        require(modelFile.exists() && tokensFile.exists()) {
+                            "Downloaded pack files missing in ${dir.absolutePath}"
+                        }
+                        fileInfo = "model=${modelFile.length() / (1024 * 1024)}MB, tokens=${tokensFile.length() / 1024}KB"
+
+                        val config = OfflineRecognizerConfig(
+                            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                            modelConfig = OfflineModelConfig(
+                                nemo = OfflineNemoEncDecCtcModelConfig(model = modelFile.absolutePath),
+                                tokens = tokensFile.absolutePath,
+                                numThreads = 4,
+                                provider = "cpu"
+                            ),
+                            decodingMethod = "greedy_search"
+                        )
+                        recognizer = OfflineRecognizer(config = config)
+                    }
+
+                    VoiceEngineType.ONNX_FASTCONFORMER,
+                    VoiceEngineType.ONNX_WAV2VEC2 -> {
+                        val dir = requireNotNull(packDir) { "Missing pack directory" }
+                        val modelFile = File(dir, "model.onnx")
+                        fileInfo = "model=${if (modelFile.exists()) modelFile.length() / (1024 * 1024) else 0}MB | ${onnxEngine.getTensorSummary()}"
+                        onnxEngine.initPack(dir, engineType)
+                        fileInfo = "model=${modelFile.length() / (1024 * 1024)}MB | ${onnxEngine.getTensorSummary()}"
+                    }
+                }
+                loadedPackId = packId
+                loadedEngineType = engineType
+                _engineDiagnostics.value = "pack=$packId | engine=${engineType.name} | $fileInfo | ready"
                 _state.value = VoiceEngineState.Ready
                 onReady()
-            }.onFailure { err ->
-                _state.value = VoiceEngineState.Error(err.message ?: "Quran ASR model init failed")
+            } catch (t: Throwable) {
+                loadedPackId = ""
+                val detail = buildString {
+                    appendLine("pack=$packId (${engineType.name})")
+                    append("${t::class.java.simpleName}: ${t.message ?: "Unknown error"}")
+                    t.cause?.let { c -> appendLine("\nCause: ${c::class.java.simpleName}: ${c.message}") }
+                }
+                _lastErrorDetail.value = detail
+                _engineDiagnostics.value = "pack=$packId | FAILED: ${t::class.java.simpleName}: ${t.message}"
+                _state.value = VoiceEngineState.Error(t.message ?: "Quran ASR model init failed")
             }
         }
     }
 
     fun startListening(
         modelDir: String = "asr-quran",
+        packId: String = "builtin",
+        packDir: File? = null,
+        engineType: VoiceEngineType = VoiceEngineType.SHERPA_ZIPFORMER,
         noiseSuppressionEnabled: Boolean = true,
-        fastResponseMode: Boolean = true
+        fastResponseMode: Boolean = true,
+        recitationPace: RecitationPace = RecitationPace.BALANCED
     ) {
-        if (recognizer == null) {
-            initModel(modelDir) {
-                startAudioCapture(noiseSuppressionEnabled, fastResponseMode)
+        val readyForPack = loadedPackId == packId && when (engineType) {
+            VoiceEngineType.SHERPA_ZIPFORMER, VoiceEngineType.SHERPA_NEMO_CTC -> recognizer != null
+            VoiceEngineType.ONNX_FASTCONFORMER, VoiceEngineType.ONNX_WAV2VEC2 -> onnxEngine.isReady()
+        }
+        if (!readyForPack) {
+            initModel(modelDir, packId, packDir, engineType) {
+                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace)
             }
         } else {
-            startAudioCapture(noiseSuppressionEnabled, fastResponseMode)
+            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace)
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startAudioCapture(noiseSuppressionEnabled: Boolean, fastResponseMode: Boolean) {
-        val activeRecognizer = recognizer ?: return
+    private fun startAudioCapture(
+        noiseSuppressionEnabled: Boolean,
+        fastResponseMode: Boolean,
+        recitationPace: RecitationPace
+    ) {
+        val hasEngine = recognizer != null || onnxEngine.isReady()
+        if (!hasEngine) return
         stopListening()
 
         val sampleRate = 16000
@@ -117,7 +218,7 @@ class SherpaRecitationEngine(private val context: Context) {
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(sampleRate / 2)
+        ).coerceAtLeast(sampleRate)
 
         val recorder = runCatching {
             AudioRecord(
@@ -148,18 +249,36 @@ class SherpaRecitationEngine(private val context: Context) {
                 }
             }
         }
+
+        synchronized(bufferLock) {
+            ringBuffer.clear()
+        }
+        hasActiveSpeechForDecode = false
+        speechEndedJustNow = false
+
         recorder.startRecording()
         _state.value = VoiceEngineState.Listening
 
+        val maxWindowSec = when (recitationPace) {
+            RecitationPace.FAST_HADR -> 1.45f
+            RecitationPace.BALANCED -> 1.75f
+            RecitationPace.SLOW_TARTIL -> 2.25f
+        }
+        val maxWindowSamples = (sampleRate * maxWindowSec).toInt()
+        val preRollSamples = (sampleRate * 0.32f).toInt()
+        val minDecodeSamples = (sampleRate * 0.28f).toInt()
+        val cadenceMs = when (recitationPace) {
+            RecitationPace.FAST_HADR -> if (fastResponseMode) 190L else 250L
+            RecitationPace.BALANCED -> if (fastResponseMode) 250L else 320L
+            RecitationPace.SLOW_TARTIL -> if (fastResponseMode) 310L else 380L
+        }
+
+        // Coroutine 1: Continuous non-blocking AudioRecord capture (50ms frames)
         recordingJob = engineScope.launch {
-            val frameShorts = ShortArray(1600) // 100 ms chunks at 16 kHz
-            val maxWindowSamples = (sampleRate * (if (fastResponseMode) 1.15f else 1.55f)).toInt()
-            val speechBuffer = ArrayList<Float>(sampleRate * 2)
-            val preRollSamples = (sampleRate * 0.28f).toInt() // 280ms pre-roll for whispered consonants
+            val frameShorts = ShortArray(800) // 50ms at 16 kHz
             var silenceFrames = 0
-            var speechFramesInBuffer = 0
-            var framesSinceLastDecode = 0
-            var noiseFloorRms = 0.012f
+            var speechFrames = 0
+            var noiseFloorRms = 0.010f
 
             while (isActive) {
                 val read = recorder.read(frameShorts, 0, frameShorts.size)
@@ -167,110 +286,147 @@ class SherpaRecitationEngine(private val context: Context) {
 
                 var sumSq = 0.0
                 var peak = 0f
+                val chunkFloats = FloatArray(read)
                 for (i in 0 until read) {
                     val sample = frameShorts[i] / 32768.0f
+                    chunkFloats[i] = sample
                     sumSq += sample * sample
                     val a = abs(sample)
                     if (a > peak) peak = a
-                    speechBuffer.add(sample)
                 }
                 val rms = sqrt(sumSq / read).toFloat()
 
-                // Adaptive threshold above ambient room noise
-                val speechThreshold = max(0.015f, noiseFloorRms * 2.10f)
-                val isSpeechFrame = rms >= speechThreshold && peak >= 0.032f
+                val speechThreshold = max(0.012f, noiseFloorRms * 1.95f)
+                val isSpeechFrame = rms >= speechThreshold && peak >= 0.018f
 
                 if (isSpeechFrame) {
                     silenceFrames = 0
-                    speechFramesInBuffer++
+                    speechFrames++
+                    hasActiveSpeechForDecode = speechFrames >= 2
                 } else {
                     silenceFrames++
-                    // Slowly adapt noise floor only during quiet intervals
-                    noiseFloorRms = (noiseFloorRms * 0.88f + rms * 0.12f).coerceIn(0.006f, 0.030f)
-                }
-                framesSinceLastDecode++
-
-                // If pure silence with no real speech, trim buffer to pre-roll and never invoke ASR
-                if (speechFramesInBuffer == 0) {
-                    if (speechBuffer.size > preRollSamples * 2) {
-                        val tail = speechBuffer.takeLast(preRollSamples)
-                        speechBuffer.clear()
-                        speechBuffer.addAll(tail)
+                    noiseFloorRms = (noiseFloorRms * 0.90f + rms * 0.10f).coerceIn(0.005f, 0.028f)
+                    if (speechFrames >= 2 && silenceFrames == 7) {
+                        speechEndedJustNow = true
                     }
-                    framesSinceLastDecode = 0
-                    continue
+                    if (silenceFrames > 10) {
+                        speechFrames = 0
+                        hasActiveSpeechForDecode = false
+                    }
                 }
 
-                if (pendingTrimConsumed) {
-                    pendingTrimConsumed = false
-                    val keep = (sampleRate * 0.30f).toInt().coerceAtMost(speechBuffer.size)
-                    val tail = speechBuffer.takeLast(keep)
-                    speechBuffer.clear()
-                    speechBuffer.addAll(tail)
-                    framesSinceLastDecode = 0
+                synchronized(bufferLock) {
+                    for (s in chunkFloats) ringBuffer.add(s)
+                    if (speechFrames == 0 && silenceFrames > 10) {
+                        if (ringBuffer.size > preRollSamples * 2) {
+                            val tail = ringBuffer.takeLast(preRollSamples)
+                            ringBuffer.clear()
+                            ringBuffer.addAll(tail)
+                        }
+                    } else if (ringBuffer.size > maxWindowSamples) {
+                        val trimmed = ringBuffer.takeLast(maxWindowSamples)
+                        ringBuffer.clear()
+                        ringBuffer.addAll(trimmed)
+                    }
                 }
+            }
+        }
 
-                // Cap rolling window so inference stays ~250-350ms
-                if (speechBuffer.size > maxWindowSamples) {
-                    val trimmed = speechBuffer.takeLast(maxWindowSamples)
-                    speechBuffer.clear()
-                    speechBuffer.addAll(trimmed)
+        // Coroutine 2: Overlapping sliding-window decoder
+        decodeJob = engineScope.launch {
+            while (isActive) {
+                delay(cadenceMs)
+                val shouldDecode = hasActiveSpeechForDecode || speechEndedJustNow
+                if (!shouldDecode) continue
+
+                val isPauseEdge = speechEndedJustNow
+                speechEndedJustNow = false
+
+                val samples: FloatArray? = synchronized(bufferLock) {
+                    if (ringBuffer.size < minDecodeSamples) null else ringBuffer.toFloatArray()
                 }
-
-                // Real-time word-by-word cadence (~300ms in fast mode, ~400ms in balanced mode)
-                val minSpeechSamples = (sampleRate * (if (fastResponseMode) 0.30f else 0.40f)).toInt()
-                val minPeriodicSamples = (sampleRate * (if (fastResponseMode) 0.40f else 0.55f)).toInt()
-                val decodeEveryFrames = if (fastResponseMode) 3 else 4
-                val hasRealSpeech = speechFramesInBuffer >= 2 && speechBuffer.size >= minSpeechSamples
-                val pauseTriggered = silenceFrames >= 3 && hasRealSpeech
-                val periodicTriggered = framesSinceLastDecode >= decodeEveryFrames && hasRealSpeech && speechBuffer.size >= minPeriodicSamples
-
-                if (pauseTriggered || periodicTriggered) {
-                    val samples = speechBuffer.toFloatArray()
-                    val decoded = decodeChunk(activeRecognizer, samples, sampleRate)
+                if (samples != null) {
+                    val decoded = decodeChunk(samples, sampleRate)
                     if (decoded.isNotBlank()) {
                         _partialTranscript.tryEmit(decoded)
                     }
-                    framesSinceLastDecode = 0
+                }
 
-                    if (pauseTriggered) {
-                        val keepCount = (sampleRate * 0.35f).toInt().coerceAtMost(speechBuffer.size)
-                        val tail = speechBuffer.takeLast(keepCount)
-                        speechBuffer.clear()
-                        speechBuffer.addAll(tail)
-                        silenceFrames = 0
-                        speechFramesInBuffer = 0
-                    } else {
-                        // Require fresh speech frame for the next periodic decode too
-                        speechFramesInBuffer = 1
+                if (isPauseEdge) {
+                    synchronized(bufferLock) {
+                        val keepCount = (sampleRate * 0.45f).toInt().coerceAtMost(ringBuffer.size)
+                        val tail = ringBuffer.takeLast(keepCount)
+                        ringBuffer.clear()
+                        ringBuffer.addAll(tail)
                     }
                 }
             }
         }
     }
 
-    private fun decodeChunk(
-        activeRecognizer: OfflineRecognizer,
-        samples: FloatArray,
-        sampleRate: Int
-    ): String {
-        return runCatching {
-            val stream = activeRecognizer.createStream()
-            try {
-                stream.acceptWaveform(samples, sampleRate)
-                activeRecognizer.decode(stream)
-                activeRecognizer.getResult(stream).text.trim()
-            } finally {
-                stream.release()
+    private fun decodeChunk(samples: FloatArray, sampleRate: Int): String {
+        val t0 = System.currentTimeMillis()
+        val activeRec = recognizer
+        if (activeRec != null) {
+            return try {
+                val stream = activeRec.createStream()
+                try {
+                    stream.acceptWaveform(samples, sampleRate)
+                    activeRec.decode(stream)
+                    val res = activeRec.getResult(stream)
+                    val ts = res.timestamps
+                    if (ts.size >= 2) {
+                        val spanMs = ((ts.last() - ts.first()) * 1000f).toLong().coerceAtLeast(0L)
+                        _lastChunkDurationHintMs.value = spanMs
+                    } else {
+                        _lastChunkDurationHintMs.value = (samples.size * 1000L) / sampleRate
+                    }
+                    val txt = res.text.trim()
+                    val dt = System.currentTimeMillis() - t0
+                    _engineDiagnostics.value = "pack=$loadedPackId | decode=${dt}ms | out='${txt.take(40)}'"
+                    txt
+                } finally {
+                    stream.release()
+                }
+            } catch (t: Throwable) {
+                val detail = "Decode error ($loadedPackId): ${t::class.java.simpleName}: ${t.message}"
+                _lastErrorDetail.value = detail
+                _engineDiagnostics.value = detail
+                _state.value = VoiceEngineState.Error(t.message ?: "Decode error")
+                stopListening()
+                ""
             }
-        }.getOrDefault("")
+        }
+        if (onnxEngine.isReady()) {
+            return try {
+                _lastChunkDurationHintMs.value = (samples.size * 1000L) / sampleRate
+                val txt = onnxEngine.decodeWaveform(samples)
+                val dt = System.currentTimeMillis() - t0
+                _engineDiagnostics.value = "pack=$loadedPackId | decode=${dt}ms | ${onnxEngine.getTensorSummary()} | out='${txt.take(40)}'"
+                txt
+            } catch (t: Throwable) {
+                val detail = buildString {
+                    appendLine("ONNX decode error ($loadedPackId)")
+                    appendLine("${t::class.java.simpleName}: ${t.message ?: "Unknown error"}")
+                    append(onnxEngine.getTensorSummary())
+                }
+                _lastErrorDetail.value = detail
+                _engineDiagnostics.value = "pack=$loadedPackId | FAILED: ${t::class.java.simpleName}: ${t.message}"
+                _state.value = VoiceEngineState.Error(t.message ?: "ONNX decode error")
+                stopListening()
+                ""
+            }
+        }
+        return ""
     }
 
     fun trimConsumedAudio() {
-        pendingTrimConsumed = true
+        // Intentional no-op: continuous overlapping window prevents missing short/adjacent words.
     }
 
     fun stopListening() {
+        decodeJob?.cancel()
+        decodeJob = null
         recordingJob?.cancel()
         recordingJob = null
         runCatching {
@@ -284,6 +440,9 @@ class SherpaRecitationEngine(private val context: Context) {
             audioRecord?.release()
         }
         audioRecord = null
+        synchronized(bufferLock) {
+            ringBuffer.clear()
+        }
         if (_state.value is VoiceEngineState.Listening) {
             _state.value = VoiceEngineState.Ready
         }
@@ -293,6 +452,8 @@ class SherpaRecitationEngine(private val context: Context) {
         stopListening()
         runCatching { recognizer?.release() }
         recognizer = null
+        onnxEngine.release()
+        loadedPackId = ""
         engineScope.cancel()
     }
 }

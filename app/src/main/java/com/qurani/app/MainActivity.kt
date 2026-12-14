@@ -10,6 +10,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +54,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.resolveThemeColors
@@ -78,9 +84,18 @@ class MainActivity : ComponentActivity() {
             val missedWords by vm.missedWordIndices.collectAsState()
             val revealedHifz by vm.revealedHifzIndices.collectAsState()
             val playingSurah by vm.playingSurah.collectAsState()
+            val playingReciterId by vm.playingReciterId.collectAsState()
+            val audioIsPaused by vm.audioIsPaused.collectAsState()
+            val audioPositionMs by vm.audioPositionMs.collectAsState()
+            val audioDurationMs by vm.audioDurationMs.collectAsState()
             val downloadingProgress by vm.downloadingProgress.collectAsState()
             val audioDownloadedTick by vm.audioDownloadedTick.collectAsState()
             val audioDownloadError by vm.audioDownloadError.collectAsState()
+            val voicePackStates by vm.voicePackStates.collectAsState()
+            val voicePackInstalledTick by vm.voicePackInstalledTick.collectAsState()
+            val voicePackDownloadError by vm.voicePackDownloadError.collectAsState()
+            val voiceEngineDiagnostics by vm.voiceEngineDiagnostics.collectAsState()
+            val voiceEngineErrorDetail by vm.voiceEngineErrorDetail.collectAsState()
             val searchResults by vm.searchResults.collectAsState()
             val customTexts by vm.customTexts.collectAsState()
             val sessions by vm.sessions.collectAsState()
@@ -115,6 +130,17 @@ class MainActivity : ComponentActivity() {
             var showSplash by rememberSaveable { mutableStateOf(true) }
             var selectedTab by rememberSaveable { mutableIntStateOf(1) }
             var showMicPrompt by remember { mutableStateOf(false) }
+            var mushafControlsVisible by remember { mutableStateOf(true) }
+
+            LaunchedEffect(selectedTab, mushafControlsVisible) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (selectedTab == 1 && !mushafControlsVisible) {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
 
             val micLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
@@ -198,11 +224,27 @@ class MainActivity : ComponentActivity() {
                                     missedWordIndices = missedWords,
                                     revealedHifzIndices = revealedHifz,
                                     playingSurah = playingSurah,
+                                    playingReciterId = playingReciterId,
+                                    audioIsPaused = audioIsPaused,
+                                    audioPositionMs = audioPositionMs,
+                                    audioDurationMs = audioDurationMs,
+                                    getAvailableRecitersForSurah = vm::getAvailableRecitersForSurah,
                                     hasOfflineAudio = vm::hasOfflineAudio,
                                     downloadingProgress = downloadingProgress,
                                     audioDownloadedTick = audioDownloadedTick,
                                     onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
                                     onCancelDownload = vm::cancelSurahDownload,
+                                    voicePackStates = voicePackStates,
+                                    voicePackDownloadError = voicePackDownloadError,
+                                    voiceEngineDiagnostics = voiceEngineDiagnostics,
+                                    voiceEngineErrorDetail = voiceEngineErrorDetail,
+                                    totalVoicePacksMb = remember(voicePackInstalledTick) { vm.getTotalVoicePacksMb() },
+                                    onDownloadOrResumeVoicePack = { vm.downloadOrResumeVoicePack(it, strings.wifiRequiredError) },
+                                    onPauseVoicePackDownload = vm::pauseVoicePackDownload,
+                                    onCancelVoicePackDownload = vm::cancelVoicePackDownload,
+                                    onDeleteVoicePack = vm::deleteVoicePack,
+                                    onActivateVoicePack = vm::activateVoicePack,
+                                    onClearVoicePackError = vm::clearVoicePackError,
                                     settings = settings,
                                     themeColors = themeColors,
                                     strings = strings,
@@ -221,6 +263,13 @@ class MainActivity : ComponentActivity() {
                                     onWordTapped = vm::onWordTapped,
                                     onHintNextWord = vm::revealHintNextWord,
                                     onUnlockAutoSurah = vm::unlockAutoSurah,
+                                    onToggleManualSurahLock = vm::toggleManualSurahLock,
+                                    onToggleAudioPauseResume = vm::toggleAudioPauseResume,
+                                    onSeekAudioTo = vm::seekAudioTo,
+                                    onSeekAudioBy = vm::seekAudioBy,
+                                    onSwitchAudioReciter = vm::switchAudioReciter,
+                                    onStopAudio = vm::stopAudio,
+                                    onControlsVisibilityChanged = { mushafControlsVisible = it },
                                     onDismissMistakeAlert = vm::dismissMistakeAlert,
                                     onToggleBookmark = vm::toggleBookmark,
                                     onSaveAyahNote = vm::saveAyahNote,
@@ -255,12 +304,10 @@ class MainActivity : ComponentActivity() {
                             }
 
                             val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                            FloatingBottomBar(
-                                selectedTab = selectedTab,
-                                strings = strings,
-                                isDark = themeColors.isDark,
-                                isCompact = isLandscape,
-                                onSelectTab = { selectedTab = it },
+                            AnimatedVisibility(
+                                visible = selectedTab != 1 || mushafControlsVisible,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
                                 modifier = if (isLandscape) {
                                     Modifier
                                         .align(Alignment.BottomStart)
@@ -272,7 +319,15 @@ class MainActivity : ComponentActivity() {
                                         .padding(horizontal = 16.dp, vertical = 22.dp)
                                         .fillMaxWidth()
                                 }
-                            )
+                            ) {
+                                FloatingBottomBar(
+                                    selectedTab = selectedTab,
+                                    strings = strings,
+                                    isDark = themeColors.isDark,
+                                    isCompact = isLandscape,
+                                    onSelectTab = { selectedTab = it }
+                                )
+                            }
 
                             if (showMicPrompt) {
                                 MicOnboardingDialog(

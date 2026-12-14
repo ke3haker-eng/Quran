@@ -160,4 +160,63 @@ class ArabicNormalizerAndMatcherTest {
         )
         assertEquals(1, backRes.matchedIndex)
     }
+
+    @Test
+    fun stayInAyahContextPreventsJumpingToSimilarAyahOnSamePage() {
+        val tokens = listOf(
+            WordToken(0, surahNumber = 2, ayahNumber = 3, pageNumber = 2, originalText = "الذين", normalizedText = "الذين"),
+            WordToken(1, surahNumber = 2, ayahNumber = 3, pageNumber = 2, originalText = "يؤمنون", normalizedText = "يؤمنون"),
+            WordToken(2, surahNumber = 2, ayahNumber = 3, pageNumber = 2, originalText = "بالغيب", normalizedText = "بالغيب"),
+            // Earlier/later repeated phrase on the same page
+            WordToken(3, surahNumber = 2, ayahNumber = 4, pageNumber = 2, originalText = "والذين", normalizedText = "والذين"),
+            WordToken(4, surahNumber = 2, ayahNumber = 4, pageNumber = 2, originalText = "يؤمنون", normalizedText = "يؤمنون"),
+            WordToken(5, surahNumber = 2, ayahNumber = 4, pageNumber = 2, originalText = "بما", normalizedText = "بما"),
+            WordToken(6, surahNumber = 2, ayahNumber = 4, pageNumber = 2, originalText = "انزل", normalizedText = "انزل")
+        )
+        val matcher = WordMatcher(lookaheadWindow = 8)
+
+        val stayPhraseRes = matcher.matchStreaming(
+            spokenRaw = "بما انزل",
+            tokens = tokens,
+            currentIndex = 0,
+            currentPageNumber = 2,
+            lockSurahNoJump = true,
+            strictHifzMode = false,
+            stayInAyahContext = true
+        )
+        assertEquals(0, stayPhraseRes.matchedIndex)
+
+        val jumpPhraseRes = matcher.matchStreaming(
+            spokenRaw = "بما انزل",
+            tokens = tokens,
+            currentIndex = 0,
+            currentPageNumber = 2,
+            lockSurahNoJump = true,
+            strictHifzMode = false,
+            stayInAyahContext = false
+        )
+        assertEquals(6, jumpPhraseRes.matchedIndex)
+
+        val staySimilarRes = matcher.matchStreaming(
+            spokenRaw = "والذين يؤمنون بما",
+            tokens = tokens,
+            currentIndex = 1,
+            currentPageNumber = 2,
+            lockSurahNoJump = true,
+            strictHifzMode = false,
+            stayInAyahContext = true
+        )
+        assertEquals(1, staySimilarRes.matchedIndex)
+
+        val jumpSimilarRes = matcher.matchStreaming(
+            spokenRaw = "والذين يؤمنون بما",
+            tokens = tokens,
+            currentIndex = 1,
+            currentPageNumber = 2,
+            lockSurahNoJump = true,
+            strictHifzMode = false,
+            stayInAyahContext = false
+        )
+        assertEquals(5, jumpSimilarRes.matchedIndex)
+    }
 }

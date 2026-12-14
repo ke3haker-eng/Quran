@@ -5,6 +5,18 @@ import androidx.compose.ui.graphics.Color
 enum class PageTheme { NIGHT, CHARCOAL, SEPIA, PAPER }
 enum class TextTone { STANDARD, SOFT, WARM }
 enum class ReadingMode { READING, TRANSLATION, WORDS }
+enum class VerificationLevel {
+    LENIENT_WORDS,
+    BALANCED,
+    STRICT_TAJWEED
+}
+
+enum class RecitationPace {
+    FAST_HADR,
+    BALANCED,
+    SLOW_TARTIL
+}
+
 enum class ReadingCursorStyle { GLOW, GLASS }
 enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
@@ -90,6 +102,10 @@ data class RecitationSettings(
     val noiseSuppressionEnabled: Boolean = true,
     val strictHifzMode: Boolean = true,
     val fastResponseMode: Boolean = true,
+    val verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
+    val recitationPace: RecitationPace = RecitationPace.BALANCED,
+    val autoSkipMinorMistakes: Boolean = true,
+    val doubleTapFullscreenEnabled: Boolean = true,
     val errorAlertEnabled: Boolean = true,
     val tajweedColours: Boolean = false,
     val hifzHideMode: Boolean = false,
@@ -106,6 +122,10 @@ data class RecitationSettings(
     val audioLoop: Boolean = false,
     val selectedReciterId: String = "afs",
     val downloadWifiOnly: Boolean = false,
+    val activeVoicePackId: String = "builtin",
+    val maddDurationHintsEnabled: Boolean = true,
+    val tashkeelFeatureFix: Boolean = true,
+    val stayInAyahContext: Boolean = true,
     val khatmahDailyPages: Int = 4,
     val khatmahStartMillis: Long = 0L,
     val highlightColorArgb: Long = 0xFF3E7BFA,

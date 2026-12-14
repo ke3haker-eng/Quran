@@ -1,6 +1,7 @@
 package com.qurani.app.data.local
 
 import com.qurani.app.data.model.MistakeAlert
+import com.qurani.app.data.model.VerificationLevel
 import com.qurani.app.data.model.WordToken
 import kotlin.math.max
 import kotlin.math.min
@@ -15,14 +16,13 @@ data class MatchResult(
 
 /**
  * Matches streaming speech tokens against Quran WordTokens.
- * - Checks exact match first in the forward lookahead window so similar words like
- *   "الرحمن" and "الرحيم" never collide prematurely.
- * - Handles common ASR word splits/merges (e.g., "يا ايها" <-> "يايها").
- * - Ignores 1-character noise hallucinations unless matching single-letter Muqatta'at.
- * - Uses an O(1) bigram index when Surah Lock is off so cross-surah jumps are instant and accurate.
+ * - Uses forward word-by-word sequential alignment so fast speech advances smoothly without skipping words.
+ * - Uses progressive lookahead (near +1..+2 first; +3..+6 only with bigram confirmation) to prevent jumping to similar words below.
+ * - Supports 3 VerificationLevel modes: LENIENT_WORDS, BALANCED, and STRICT_TAJWEED.
+ * - Requires stronger confirmation (3+ words or unique phrase) before jumping across Surahs.
  */
 class WordMatcher(
-    private val lookaheadWindow: Int = 8
+    private val lookaheadWindow: Int = 6
 ) {
     private var indexedTokenCount: Int = -1
     private var bigramIndex: HashMap<String, MutableList<Int>> = HashMap()
@@ -51,10 +51,12 @@ class WordMatcher(
         tokens: List<WordToken>,
         currentIndex: Int,
         currentPageNumber: Int = 1,
-        sensitivityThreshold: Float = 0.65f,
+        sensitivityThreshold: Float = 0.62f,
         lockSurahNoJump: Boolean = false,
         strictHifzMode: Boolean = false,
-        maxReachedHifzIndex: Int = -1
+        maxReachedHifzIndex: Int = -1,
+        verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
+        stayInAyahContext: Boolean = false
     ): MatchResult {
         if (tokens.isEmpty() || spokenRaw.isBlank()) {
             return MatchResult(currentIndex, null, null, emptySet())
@@ -65,47 +67,86 @@ class WordMatcher(
             return MatchResult(currentIndex, null, null, emptySet())
         }
 
+        val effectiveThreshold = when (verificationLevel) {
+            VerificationLevel.LENIENT_WORDS -> (sensitivityThreshold - 0.12f).coerceIn(0.45f, 0.72f)
+            VerificationLevel.BALANCED -> sensitivityThreshold
+            VerificationLevel.STRICT_TAJWEED -> (sensitivityThreshold + 0.12f).coerceIn(0.68f, 0.85f)
+        }
+
         val safeCurrent = currentIndex.coerceIn(0, tokens.lastIndex)
         val currentSurah = tokens[safeCurrent].surahNumber
-        val recentSpoken = spokenWords.takeLast(min(3, spokenWords.size)).reversed()
-        val effectiveLookahead = if (strictHifzMode) 1 else lookaheadWindow
+        val effectiveLookahead = when {
+            strictHifzMode -> 1
+            stayInAyahContext -> 2
+            else -> lookaheadWindow
+        }
         val windowEnd = min(tokens.lastIndex, safeCurrent + effectiveLookahead)
+        val nearEnd = min(windowEnd, if (stayInAyahContext) safeCurrent + 1 else safeCurrent + 2)
+        val forwardSpoken = spokenWords.takeLast(min(6, spokenWords.size))
 
-        // 1a-seq. Sequential 2-word forward match so speaking two rapid words never flags the first as missed
-        if (spokenWords.size >= 2 && safeCurrent + 2 <= windowEnd) {
-            val wPrev = spokenWords[spokenWords.lastIndex - 1]
-            val wCurr = spokenWords.last()
-            val tok1 = tokens[safeCurrent + 1]
-            val tok2 = tokens[safeCurrent + 2]
-            if ((!lockSurahNoJump || (tok1.surahNumber == currentSurah && tok2.surahNumber == currentSurah)) &&
-                isWordMatch(wPrev, tok1.normalizedText, sensitivityThreshold) &&
-                isWordMatch(wCurr, tok2.normalizedText, sensitivityThreshold)
-            ) {
-                pendingCrossSurahHits = 0
-                return MatchResult(
-                    matchedIndex = safeCurrent + 2,
-                    jumpedToPage = tok2.pageNumber,
-                    jumpedToAyah = tok2.ayahNumber,
-                    missedIndices = emptySet()
-                )
+        // 1a-forward. Sequential forward word-by-word walk from safeCurrent + 1
+        // Captures rapid multi-word speech (2..5 words) step-by-step without marking intermediate words missed.
+        if (safeCurrent + 1 <= windowEnd) {
+            val nextTok = tokens[safeCurrent + 1]
+            if (!lockSurahNoJump || nextTok.surahNumber == currentSurah) {
+                for (startS in forwardSpoken.indices) {
+                    val sw = forwardSpoken[startS]
+                    if (sw.length < 2 && nextTok.normalizedText.length >= 2) continue
+                    if (isWordMatch(sw, nextTok.normalizedText, effectiveThreshold, verificationLevel)) {
+                        var cursor = safeCurrent + 1
+                        for (sIdx in (startS + 1) until forwardSpoken.size) {
+                            val nextPos = cursor + 1
+                            if (nextPos > windowEnd) break
+                            val candidateTok = tokens[nextPos]
+                            if (lockSurahNoJump && candidateTok.surahNumber != currentSurah) break
+                            val wNext = forwardSpoken[sIdx]
+                            if (wNext.length >= 2 && isWordMatch(wNext, candidateTok.normalizedText, effectiveThreshold, verificationLevel)) {
+                                cursor = nextPos
+                            } else {
+                                break
+                            }
+                        }
+                        pendingCrossSurahHits = 0
+                        val endTok = tokens[cursor]
+                        return MatchResult(
+                            matchedIndex = cursor,
+                            jumpedToPage = endTok.pageNumber,
+                            jumpedToAyah = endTok.ayahNumber,
+                            missedIndices = emptySet()
+                        )
+                    }
+                }
             }
         }
 
-        // 1a. Exact match pass in lookahead window (respecting Surah lock if enabled)
-        for (spokenWord in recentSpoken) {
-            for (i in safeCurrent..windowEnd) {
+        // 1b-confirmed. 2-word phrase confirmation across lookahead (+2..+6) before single-word fallback
+        if (!strictHifzMode && !stayInAyahContext && windowEnd >= safeCurrent + 2 && forwardSpoken.size >= 2) {
+            val tail2 = forwardSpoken.takeLast(2)
+            for (i in (safeCurrent + 2)..windowEnd) {
+                val prevTok = tokens[i - 1]
+                val currTok = tokens[i]
+                if (lockSurahNoJump && (prevTok.surahNumber != currentSurah || currTok.surahNumber != currentSurah)) continue
+                if (isWordMatch(tail2[0], prevTok.normalizedText, effectiveThreshold, verificationLevel) &&
+                    isWordMatch(tail2[1], currTok.normalizedText, effectiveThreshold, verificationLevel)
+                ) {
+                    pendingCrossSurahHits = 0
+                    val missed = ((safeCurrent + 1) until (i - 1)).toSet()
+                    return MatchResult(i, currTok.pageNumber, currTok.ayahNumber, missed)
+                }
+            }
+        }
+
+        // 1a-near. Progressive lookahead: check near words (+0..+2) in forward chronological order first
+        for (spokenWord in forwardSpoken) {
+            for (i in safeCurrent..nearEnd) {
                 val tok = tokens[i]
                 if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
                 val target = tok.normalizedText
                 if (target.isEmpty()) continue
                 if (spokenWord.length < 2 && target.length >= 2) continue
-                if (spokenWord == target) {
+                if (spokenWord == target || (i > safeCurrent && isWordMatch(spokenWord, target, effectiveThreshold, verificationLevel))) {
                     pendingCrossSurahHits = 0
-                    val missed = if (i > safeCurrent + 1) {
-                        ((safeCurrent + 1) until i).toSet()
-                    } else {
-                        emptySet()
-                    }
+                    val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
                     return MatchResult(
                         matchedIndex = i,
                         jumpedToPage = tok.pageNumber,
@@ -116,22 +157,24 @@ class WordMatcher(
             }
         }
 
-        // 1a-merge. Adjacent-token merge check for ASR splits like "يا ايها" vs "يايها"
-        if (spokenWords.size >= 2) {
-            val mergedSpoken = spokenWords[spokenWords.lastIndex - 1] + spokenWords.last()
-            for (i in safeCurrent..windowEnd) {
-                val tok = tokens[i]
-                if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
-                if (tok.normalizedText.isNotEmpty() && mergedSpoken == tok.normalizedText) {
-                    pendingCrossSurahHits = 0
-                    val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
-                    return MatchResult(i, tok.pageNumber, tok.ayahNumber, missed)
+        // 1a-merge. Adjacent-token merge check for ASR splits like "يا ايها" vs "يايها" in near window
+        if (forwardSpoken.size >= 2) {
+            for (idx in 0 until forwardSpoken.lastIndex) {
+                val mergedSpoken = forwardSpoken[idx] + forwardSpoken[idx + 1]
+                for (i in safeCurrent..nearEnd) {
+                    val tok = tokens[i]
+                    if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
+                    if (tok.normalizedText.isNotEmpty() && isWordMatch(mergedSpoken, tok.normalizedText, effectiveThreshold, verificationLevel)) {
+                        pendingCrossSurahHits = 0
+                        val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
+                        return MatchResult(i, tok.pageNumber, tok.ayahNumber, missed)
+                    }
                 }
             }
         }
-        val latestWord = spokenWords.last()
+        val latestWord = forwardSpoken.last()
         if (latestWord.length >= 3) {
-            for (i in safeCurrent until windowEnd) {
+            for (i in safeCurrent until nearEnd) {
                 val tok1 = tokens[i]
                 val tok2 = tokens[i + 1]
                 if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
@@ -143,8 +186,8 @@ class WordMatcher(
                 } else {
                     ""
                 }
-                if ((mergedTarget.isNotEmpty() && isWordMatch(latestWord, mergedTarget, sensitivityThreshold)) ||
-                    (idghamTarget.isNotEmpty() && isWordMatch(latestWord, idghamTarget, sensitivityThreshold))
+                if ((mergedTarget.isNotEmpty() && isWordMatch(latestWord, mergedTarget, effectiveThreshold, verificationLevel)) ||
+                    (idghamTarget.isNotEmpty() && isWordMatch(latestWord, idghamTarget, effectiveThreshold, verificationLevel))
                 ) {
                     pendingCrossSurahHits = 0
                     val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
@@ -153,40 +196,7 @@ class WordMatcher(
             }
         }
 
-        // 1b. Fuzzy match pass in forward lookahead window (excluding safeCurrent so mistakes aren't masked)
-        val fuzzyStart = min(windowEnd, safeCurrent + 1)
-        for (spokenWord in recentSpoken) {
-            if (spokenWord.length < 2) continue
-            var bestIdx = -1
-            var bestSim = 0f
-            for (i in fuzzyStart..windowEnd) {
-                val tok = tokens[i]
-                if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
-                val target = tok.normalizedText
-                if (target.isNotEmpty() && isWordMatch(spokenWord, target, sensitivityThreshold)) {
-                    val sim = similarity(spokenWord, target)
-                    if (sim > bestSim) {
-                        bestSim = sim
-                        bestIdx = i
-                    }
-                }
-            }
-            if (bestIdx != -1) {
-                pendingCrossSurahHits = 0
-                val missed = if (bestIdx > safeCurrent + 1) {
-                    ((safeCurrent + 1) until bestIdx).toSet()
-                } else {
-                    emptySet()
-                }
-                val tok = tokens[bestIdx]
-                return MatchResult(
-                    matchedIndex = bestIdx,
-                    jumpedToPage = tok.pageNumber,
-                    jumpedToAyah = tok.ayahNumber,
-                    missedIndices = missed
-                )
-            }
-        }
+
 
         // 1c. In strict Hifz mode, allow returning backward to an already-recited word/ayah (<= maxReachedHifzIndex)
         if (strictHifzMode && safeCurrent > 0) {
@@ -199,8 +209,8 @@ class WordMatcher(
                         val tok1 = tokens[idx - 1]
                         val tok2 = tokens[idx]
                         if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
-                        if (isWordMatch(tail2[0], tok1.normalizedText, sensitivityThreshold) &&
-                            isWordMatch(tail2[1], tok2.normalizedText, sensitivityThreshold)
+                        if (isWordMatch(tail2[0], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
+                            isWordMatch(tail2[1], tok2.normalizedText, effectiveThreshold, verificationLevel)
                         ) {
                             return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
                         }
@@ -213,7 +223,7 @@ class WordMatcher(
                     for (idx in backCap downTo backStart) {
                         val tok = tokens[idx]
                         if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
-                        if (isWordMatch(latest, tok.normalizedText, sensitivityThreshold)) {
+                        if (isWordMatch(latest, tok.normalizedText, effectiveThreshold, verificationLevel)) {
                             uniqueBackIdx = idx
                             hits++
                             if (hits > 1) break
@@ -227,35 +237,32 @@ class WordMatcher(
             }
         }
 
-        // 2. Fast 2-word phrase jump within current visible page + next page (disabled in strict Hifz gate)
-        if (!strictHifzMode && spokenWords.size >= 2) {
-            val tail2 = spokenWords.takeLast(2)
-            if (tail2[0].length >= 2 && tail2[1].length >= 2) {
+        // 2. Confirmed 3-word phrase jump within current visible page + next page (prevents accidental 2-word skips)
+        if (!strictHifzMode && !stayInAyahContext && spokenWords.size >= 3) {
+            val tail3 = spokenWords.takeLast(3)
+            if (tail3.all { it.length >= 2 }) {
                 val pageRange = tokens.indices.filter { idx ->
                     val t = tokens[idx]
                     (!lockSurahNoJump || t.surahNumber == currentSurah) &&
                         (t.pageNumber == currentPageNumber || t.pageNumber == currentPageNumber + 1)
                 }
-                if (pageRange.isNotEmpty()) {
+                if (pageRange.size >= 3) {
                     val startIdx = pageRange.first()
                     val endIdx = pageRange.last()
-                    for (idx in startIdx until endIdx) {
+                    for (idx in startIdx..(endIdx - 2)) {
                         if (lockSurahNoJump && tokens[idx].surahNumber != currentSurah) continue
-                        if (isWordMatch(tail2[0], tokens[idx].normalizedText, sensitivityThreshold)) {
-                            val nextLimit = min(endIdx, idx + 2)
-                            for (k in (idx + 1)..nextLimit) {
-                                if (lockSurahNoJump && tokens[k].surahNumber != currentSurah) continue
-                                if (isWordMatch(tail2[1], tokens[k].normalizedText, sensitivityThreshold)) {
-                                    pendingCrossSurahHits = 0
-                                    val tok = tokens[k]
-                                    return MatchResult(
-                                        matchedIndex = k,
-                                        jumpedToPage = tok.pageNumber,
-                                        jumpedToAyah = tok.ayahNumber,
-                                        missedIndices = emptySet()
-                                    )
-                                }
-                            }
+                        if (isWordMatch(tail3[0], tokens[idx].normalizedText, effectiveThreshold, verificationLevel) &&
+                            isWordMatch(tail3[1], tokens[idx + 1].normalizedText, effectiveThreshold, verificationLevel) &&
+                            isWordMatch(tail3[2], tokens[idx + 2].normalizedText, effectiveThreshold, verificationLevel)
+                        ) {
+                            pendingCrossSurahHits = 0
+                            val tok = tokens[idx + 2]
+                            return MatchResult(
+                                matchedIndex = idx + 2,
+                                jumpedToPage = tok.pageNumber,
+                                jumpedToAyah = tok.ayahNumber,
+                                missedIndices = emptySet()
+                            )
                         }
                     }
                 }
@@ -263,7 +270,8 @@ class WordMatcher(
         }
 
         // 3. Fast O(1)-indexed global phrase jump ONLY when Surah lock & strict Hifz are disabled
-        if (!strictHifzMode && !lockSurahNoJump && spokenWords.size >= 2) {
+        // Requires 3+ matched words OR unique bigram + confirmation to avoid wrong Surah jumps at start.
+        if (!strictHifzMode && !stayInAyahContext && !lockSurahNoJump && spokenWords.size >= 2) {
             ensureBigramIndex(tokens)
             val tail = spokenWords.takeLast(min(5, spokenWords.size))
             val candidates = LinkedHashSet<Int>()
@@ -277,6 +285,7 @@ class WordMatcher(
             var bestScore = 0
             var bestEndIndex = -1
             var bestCharLen = 0
+            var bestIsSameSurah = false
 
             for (startIdx in candidates) {
                 var hits = 0
@@ -285,7 +294,7 @@ class WordMatcher(
                 for (sWord in tail) {
                     val searchLimit = min(tokens.lastIndex, tIdx + 1)
                     for (k in tIdx..searchLimit) {
-                        if (isWordMatch(sWord, tokens[k].normalizedText, sensitivityThreshold)) {
+                        if (isWordMatch(sWord, tokens[k].normalizedText, effectiveThreshold, verificationLevel)) {
                             hits++
                             charLen += sWord.length
                             tIdx = k + 1
@@ -293,19 +302,27 @@ class WordMatcher(
                         }
                     }
                 }
-                val isRareTwoWordJump = spokenWords.size == 2 && hits == 2 && charLen >= 8 && candidates.size <= 4
-                val strongMatch = hits >= 3 || (hits >= 2 && charLen >= 10 && candidates.size <= 6) || isRareTwoWordJump
-                if (strongMatch && (hits > bestScore || (hits == bestScore && charLen > bestCharLen))) {
-                    bestScore = hits
-                    bestCharLen = charLen
-                    bestEndIndex = (tIdx - 1).coerceIn(0, tokens.lastIndex)
+                val endIdx = (tIdx - 1).coerceIn(0, tokens.lastIndex)
+                val sameSurah = tokens[endIdx].surahNumber == currentSurah
+                val isUniqueTwoWordJump = spokenWords.size == 2 && hits == 2 && charLen >= 9 && candidates.size <= 2
+                val strongMatch = hits >= 3 || (hits >= 2 && charLen >= 11 && candidates.size <= 3) || isUniqueTwoWordJump
+                if (strongMatch) {
+                    val betterSurahPriority = sameSurah && !bestIsSameSurah && hits >= bestScore
+                    val strictlyBetter = (hits > bestScore && (!bestIsSameSurah || sameSurah)) ||
+                        (hits == bestScore && sameSurah == bestIsSameSurah && charLen > bestCharLen)
+                    if (betterSurahPriority || strictlyBetter) {
+                        bestScore = hits
+                        bestCharLen = charLen
+                        bestEndIndex = endIdx
+                        bestIsSameSurah = sameSurah
+                    }
                 }
             }
 
             if (bestEndIndex != -1 && bestEndIndex != safeCurrent) {
                 val tok = tokens[bestEndIndex]
                 val isSameSurah = tok.surahNumber == currentSurah
-                val confirmedCrossSurah = isSameSurah || bestScore >= 3 || candidates.size <= 4 ||
+                val confirmedCrossSurah = isSameSurah || bestScore >= 4 || (bestScore >= 3 && candidates.size <= 3) ||
                     (pendingCrossSurahTarget == tok.surahNumber && pendingCrossSurahHits >= 1)
 
                 if (confirmedCrossSurah) {
@@ -333,7 +350,7 @@ class WordMatcher(
         val expectedTok = tokens[expectedIdx]
         val latestSpoken = spokenWords.lastOrNull() ?: ""
         val isPartialPrefix = latestSpoken.length >= 2 &&
-            (expectedTok.normalizedText.startsWith(latestSpoken) || similarity(latestSpoken, expectedTok.normalizedText) >= 0.48f)
+            (expectedTok.normalizedText.startsWith(latestSpoken) || similarity(latestSpoken, expectedTok.normalizedText) >= 0.45f)
         val mistake = if ((lockSurahNoJump || strictHifzMode) && latestSpoken.length >= 3 && !isPartialPrefix && expectedTok.surahNumber == currentSurah) {
             MistakeAlert(
                 expectedWord = expectedTok.originalText,
@@ -349,7 +366,12 @@ class WordMatcher(
         return MatchResult(safeCurrent, null, null, emptySet(), mistakeAlert = mistake)
     }
 
-    fun isWordMatch(spoken: String, expected: String, threshold: Float): Boolean {
+    fun isWordMatch(
+        spoken: String,
+        expected: String,
+        threshold: Float,
+        verificationLevel: VerificationLevel = VerificationLevel.BALANCED
+    ): Boolean {
         if (spoken == expected) return true
         if ((spoken == "الصلاه" && expected == "الصلوه") ||
             (spoken == "الزكاه" && expected == "الزكوه") ||
@@ -365,17 +387,28 @@ class WordMatcher(
             if (expected.contains(spoken) || spoken.contains(expected)) {
                 val ratio = min(spoken.length, expected.length).toFloat() /
                     max(spoken.length, expected.length).toFloat()
-                if (ratio >= 0.68f) return true
+                if (ratio >= 0.65f) return true
             }
         }
-        // Tanween heard as trailing noon (e.g., حكيم -> حكيمن)
-        if (spoken.endsWith('ن') && spoken.length > 2 && spoken.dropLast(1) == expected) return true
 
-        // Tajweed Ikhfa / Iqlab phonetic tolerance
-        val tSpoken = tajweedPhonetic(spoken)
-        val tExpected = tajweedPhonetic(expected)
-        if (tSpoken == tExpected) return true
-        if (similarity(tSpoken, tExpected) >= threshold) return true
+        // Tanween heard as trailing noon (e.g., حكيم -> حكيمن)
+        if (verificationLevel != VerificationLevel.STRICT_TAJWEED &&
+            spoken.endsWith('ن') && spoken.length > 2 && spoken.dropLast(1) == expected
+        ) return true
+
+        if (verificationLevel == VerificationLevel.LENIENT_WORDS) {
+            val lSpoken = lenientPhonetic(spoken)
+            val lExpected = lenientPhonetic(expected)
+            if (lSpoken == lExpected) return true
+            if (similarity(lSpoken, lExpected) >= threshold) return true
+        }
+
+        if (verificationLevel != VerificationLevel.STRICT_TAJWEED) {
+            val tSpoken = tajweedPhonetic(spoken)
+            val tExpected = tajweedPhonetic(expected)
+            if (tSpoken == tExpected) return true
+            if (similarity(tSpoken, tExpected) >= threshold) return true
+        }
 
         return similarity(spoken, expected) >= threshold
     }
@@ -395,6 +428,30 @@ class WordMatcher(
             } else {
                 sb.append(ch)
             }
+        }
+        return sb.toString()
+    }
+
+    private fun lenientPhonetic(word: String): String {
+        val base = tajweedPhonetic(word)
+        val sb = StringBuilder(base.length)
+        var prev = '\u0000'
+        for (ch in base) {
+            val mapped = when (ch) {
+                'ذ', 'ظ' -> 'ز'
+                'ث', 'ص' -> 'س'
+                'ض' -> 'د'
+                'ط' -> 'ت'
+                'ق' -> 'ك'
+                'ه' -> 'ح'
+                'غ' -> 'خ'
+                else -> ch
+            }
+            // Collapse consecutive duplicate madd/letters for forgiving pronunciation matching
+            if (mapped != prev || mapped !in charArrayOf('ا', 'و', 'ي')) {
+                sb.append(mapped)
+            }
+            prev = mapped
         }
         return sb.toString()
     }

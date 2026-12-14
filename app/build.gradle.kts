@@ -104,6 +104,7 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
+            pickFirsts += listOf("**/libonnxruntime.so")
         }
     }
 }
@@ -145,9 +146,12 @@ dependencies {
 
     // Offline Quran Speech Recognition (Sherpa-ONNX)
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    // Microsoft ONNX Runtime for optional downloadable Quran ASR / Phonetic packs
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     // Media3 ExoPlayer for offline recitation playback with speed & loop controls
     implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-session:1.5.0")
 
     // Testing
     testImplementation("junit:junit:4.13.2")
