@@ -20,6 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -141,10 +146,13 @@ fun ProfileScreen(
     strings: AppStrings,
     onLanguageChange: (AppLanguage) -> Unit,
     onDailyReminderChange: (Boolean) -> Unit,
-    onNameChange: (String) -> Unit
+    onNameChange: (String) -> Unit,
+    onResetDefaults: () -> Unit
 ) {
     val context = LocalContext.current
     var nameInput by remember(settings.userName) { mutableStateOf(settings.userName) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var resetNotice by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -208,6 +216,13 @@ fun ProfileScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = themeColors.textPrimary,
+                        unfocusedTextColor = themeColors.textPrimary,
+                        focusedBorderColor = themeColors.accent,
+                        unfocusedBorderColor = themeColors.border,
+                        cursorColor = themeColors.accent
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -314,6 +329,91 @@ fun ProfileScreen(
                     onCheckedChange = onDailyReminderChange
                 )
             }
+        }
+
+        // Reset to Default Settings Card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = themeColors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(22.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.resetToDefaults,
+                    color = themeColors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = strings.resetToDefaultsDesc,
+                    color = themeColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                OutlinedButton(
+                    onClick = { showResetConfirm = true },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = strings.resetToDefaults,
+                        color = themeColors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                if (resetNotice) {
+                    Text(
+                        text = strings.resetDoneMsg,
+                        color = themeColors.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+            }
+        }
+
+        if (showResetConfirm) {
+            AlertDialog(
+                onDismissRequest = { showResetConfirm = false },
+                containerColor = themeColors.surface,
+                title = {
+                    Text(
+                        text = strings.resetConfirmTitle,
+                        color = themeColors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                },
+                text = {
+                    Text(
+                        text = strings.resetConfirmBody,
+                        color = themeColors.textSecondary,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        showResetConfirm = false
+                        onResetDefaults()
+                        resetNotice = true
+                    }) {
+                        Text(strings.resetConfirmBtn, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetConfirm = false }) {
+                        Text(strings.cancelBtn, color = themeColors.textPrimary, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                }
+            )
         }
     }
 }

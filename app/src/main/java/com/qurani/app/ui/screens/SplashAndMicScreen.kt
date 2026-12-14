@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -66,59 +67,62 @@ fun SplashScreen(
         onFinished()
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF6B8FF2),
-                        Color(0xFF8AA6F8),
-                        Color(0xFFB3C5FA)
+                        Color(0xFFF8F4EB),
+                        Color(0xFFF3ECDD),
+                        Color(0xFFEDE4D2)
                     )
                 )
             )
-            .padding(32.dp)
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = strings.bismillah,
-            color = Color.White,
-            fontSize = 26.sp,
+            color = Color(0xFF0E4D36),
+            fontSize = 24.sp,
             fontFamily = QuraniFonts.uthmanic(context),
             textAlign = TextAlign.Center,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 64.dp)
+            modifier = Modifier.padding(top = 18.dp)
         )
 
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .scale(pulse)
-                .size(164.dp)
-                .clip(RoundedCornerShape(38.dp))
-                .background(Color.White.copy(alpha = 0.16f)),
+                .weight(1f)
+                .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(R.drawable.app_icon_512),
+                painter = painterResource(R.drawable.ic_launcher_foreground_img),
                 contentDescription = strings.appName,
                 modifier = Modifier
-                    .size(144.dp)
-                    .clip(RoundedCornerShape(32.dp))
+                    .scale(pulse)
+                    .sizeIn(maxWidth = 200.dp, maxHeight = 200.dp)
+                    .fillMaxSize(0.75f)
             )
         }
 
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 56.dp, height = 3.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFC6973E).copy(alpha = 0.75f))
+            )
             Text(
                 text = strings.appName,
-                color = Color.White,
-                fontSize = 32.sp,
+                color = Color(0xFF0E4D36),
+                fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = QuraniFonts.uiArabic(context)
             )

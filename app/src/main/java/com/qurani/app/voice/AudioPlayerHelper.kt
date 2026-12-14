@@ -9,10 +9,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 /**
  * Offline Surah audio player powered by Media3 ExoPlayer.
- * Supports playback speed (0.75x - 1.5x) and loop mode for Hifz repetition.
+ * Checks user-downloaded reciter files in internal storage first, then bundled assets (Surahs 67-114).
  */
 class OfflineAudioPlayer(private val context: Context) {
 
@@ -27,11 +28,21 @@ class OfflineAudioPlayer(private val context: Context) {
     private val _isLooping = MutableStateFlow(false)
     val isLooping: StateFlow<Boolean> = _isLooping.asStateFlow()
 
-    fun hasOfflineAudio(surahNumber: Int): Boolean {
+    fun hasBundledAudio(surahNumber: Int): Boolean {
         val filename = String.format("audio/%03d.mp3", surahNumber)
         return runCatching {
             context.assets.openFd(filename).use { true }
         }.getOrDefault(false)
+    }
+
+    private fun getDownloadedFile(surahNumber: Int, reciterId: String): File {
+        return File(context.filesDir, "audio/$reciterId/${String.format("%03d.mp3", surahNumber)}")
+    }
+
+    fun hasOfflineAudio(surahNumber: Int, reciterId: String = "afs"): Boolean {
+        val local = getDownloadedFile(surahNumber, reciterId)
+        if (local.exists() && local.length() > 8192L) return true
+        return hasBundledAudio(surahNumber)
     }
 
     fun setSpeed(speed: Float) {
@@ -45,18 +56,22 @@ class OfflineAudioPlayer(private val context: Context) {
         player?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
-    fun toggleSurah(surahNumber: Int) {
+    fun toggleSurah(surahNumber: Int, reciterId: String = "afs") {
         if (_playingSurah.value == surahNumber) {
             stop()
             return
         }
         stop()
-        if (!hasOfflineAudio(surahNumber)) return
 
-        val filename = String.format("audio/%03d.mp3", surahNumber)
-        val assetUri = Uri.parse("asset:///$filename")
+        val localFile = getDownloadedFile(surahNumber, reciterId)
+        val mediaUri: Uri = when {
+            localFile.exists() && localFile.length() > 8192L -> Uri.fromFile(localFile)
+            hasBundledAudio(surahNumber) -> Uri.parse("asset:///${String.format("audio/%03d.mp3", surahNumber)}")
+            else -> return
+        }
+
         val exo = ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(assetUri))
+            setMediaItem(MediaItem.fromUri(mediaUri))
             playbackParameters = PlaybackParameters(_playbackSpeed.value)
             repeatMode = if (_isLooping.value) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             addListener(object : Player.Listener {

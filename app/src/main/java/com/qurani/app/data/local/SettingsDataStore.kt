@@ -28,12 +28,18 @@ class SettingsDataStore(private val context: Context) {
         val TEXT_TONE = stringPreferencesKey("text_tone")
         val READING_MODE = stringPreferencesKey("reading_mode")
         val FONT_STYLE = stringPreferencesKey("font_style")
+        val FIT_MUSHAF_15_LINES = booleanPreferencesKey("fit_mushaf_15_lines")
+        val PINCH_TO_ZOOM = booleanPreferencesKey("pinch_to_zoom")
         val ARABIC_SIZE = floatPreferencesKey("arabic_size")
         val MEANING_SIZE = floatPreferencesKey("meaning_size")
         val LINE_SPACING = floatPreferencesKey("line_spacing")
         val FOLLOW_RECITATION = booleanPreferencesKey("follow_recitation")
         val SHOW_MISTAKES = booleanPreferencesKey("show_mistakes")
         val LOCK_SURAH_NO_JUMP = booleanPreferencesKey("lock_surah_no_jump")
+        val AUTO_LOCK_SURAH = booleanPreferencesKey("auto_lock_surah")
+        val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
+        val STRICT_HIFZ_MODE = booleanPreferencesKey("strict_hifz_mode")
+        val FAST_RESPONSE_MODE = booleanPreferencesKey("fast_response_mode")
         val ERROR_ALERT_ENABLED = booleanPreferencesKey("error_alert_enabled")
         val TAJWEED_COLOURS = booleanPreferencesKey("tajweed_colours")
         val HIFZ_HIDE_MODE = booleanPreferencesKey("hifz_hide_mode")
@@ -48,6 +54,8 @@ class SettingsDataStore(private val context: Context) {
         val SCROLL_SPEED = floatPreferencesKey("scroll_speed")
         val AUDIO_SPEED = floatPreferencesKey("audio_speed")
         val AUDIO_LOOP = booleanPreferencesKey("audio_loop")
+        val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
+        val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val KHATMAH_DAILY_PAGES = intPreferencesKey("khatmah_daily_pages")
         val KHATMAH_START_MILLIS = longPreferencesKey("khatmah_start_millis")
         val HIGHLIGHT_COLOR = longPreferencesKey("highlight_color")
@@ -66,12 +74,18 @@ class SettingsDataStore(private val context: Context) {
             textTone = prefs[Keys.TEXT_TONE]?.let { runCatching { TextTone.valueOf(it) }.getOrNull() } ?: TextTone.STANDARD,
             readingMode = prefs[Keys.READING_MODE]?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() } ?: ReadingMode.READING,
             fontStyle = prefs[Keys.FONT_STYLE]?.let { runCatching { MushafFontStyle.valueOf(it) }.getOrNull() } ?: MushafFontStyle.UTHMANIC_HAFS,
-            arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 26f,
+            fitMushaf15Lines = prefs[Keys.FIT_MUSHAF_15_LINES] ?: true,
+            pinchToZoomEnabled = prefs[Keys.PINCH_TO_ZOOM] ?: true,
+            arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 22f,
             meaningSizeSp = prefs[Keys.MEANING_SIZE] ?: 14f,
-            lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.75f,
+            lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.62f,
             followRecitation = prefs[Keys.FOLLOW_RECITATION] ?: true,
             showMistakes = prefs[Keys.SHOW_MISTAKES] ?: true,
             lockSurahNoJump = prefs[Keys.LOCK_SURAH_NO_JUMP] ?: true,
+            autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
+            noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
+            strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: true,
+            fastResponseMode = prefs[Keys.FAST_RESPONSE_MODE] ?: true,
             errorAlertEnabled = prefs[Keys.ERROR_ALERT_ENABLED] ?: true,
             tajweedColours = prefs[Keys.TAJWEED_COLOURS] ?: false,
             hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: false,
@@ -86,6 +100,8 @@ class SettingsDataStore(private val context: Context) {
             scrollSpeed = prefs[Keys.SCROLL_SPEED] ?: 1.0f,
             audioSpeed = prefs[Keys.AUDIO_SPEED] ?: 1.0f,
             audioLoop = prefs[Keys.AUDIO_LOOP] ?: false,
+            selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "afs",
+            downloadWifiOnly = prefs[Keys.DOWNLOAD_WIFI_ONLY] ?: false,
             khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
             khatmahStartMillis = prefs[Keys.KHATMAH_START_MILLIS] ?: 0L,
             highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF3E7BFA,
@@ -111,12 +127,18 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.TEXT_TONE] = next.textTone.name
             prefs[Keys.READING_MODE] = next.readingMode.name
             prefs[Keys.FONT_STYLE] = next.fontStyle.name
+            prefs[Keys.FIT_MUSHAF_15_LINES] = next.fitMushaf15Lines
+            prefs[Keys.PINCH_TO_ZOOM] = next.pinchToZoomEnabled
             prefs[Keys.ARABIC_SIZE] = next.arabicSizeSp
             prefs[Keys.MEANING_SIZE] = next.meaningSizeSp
             prefs[Keys.LINE_SPACING] = next.lineSpacingMultiplier
             prefs[Keys.FOLLOW_RECITATION] = next.followRecitation
             prefs[Keys.SHOW_MISTAKES] = next.showMistakes
             prefs[Keys.LOCK_SURAH_NO_JUMP] = next.lockSurahNoJump
+            prefs[Keys.AUTO_LOCK_SURAH] = next.autoLockSurahEnabled
+            prefs[Keys.NOISE_SUPPRESSION] = next.noiseSuppressionEnabled
+            prefs[Keys.STRICT_HIFZ_MODE] = next.strictHifzMode
+            prefs[Keys.FAST_RESPONSE_MODE] = next.fastResponseMode
             prefs[Keys.ERROR_ALERT_ENABLED] = next.errorAlertEnabled
             prefs[Keys.TAJWEED_COLOURS] = next.tajweedColours
             prefs[Keys.HIFZ_HIDE_MODE] = next.hifzHideMode
@@ -131,6 +153,8 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.SCROLL_SPEED] = next.scrollSpeed
             prefs[Keys.AUDIO_SPEED] = next.audioSpeed
             prefs[Keys.AUDIO_LOOP] = next.audioLoop
+            prefs[Keys.SELECTED_RECITER_ID] = next.selectedReciterId
+            prefs[Keys.DOWNLOAD_WIFI_ONLY] = next.downloadWifiOnly
             prefs[Keys.KHATMAH_DAILY_PAGES] = next.khatmahDailyPages
             prefs[Keys.KHATMAH_START_MILLIS] = next.khatmahStartMillis
             prefs[Keys.HIGHLIGHT_COLOR] = next.highlightColorArgb
@@ -140,6 +164,19 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LAST_AYAH] = next.lastAyah
             prefs[Keys.LAST_PAGE] = next.lastPage
             prefs[Keys.MIC_ONBOARDING] = next.micOnboardingCompleted
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        update { cur ->
+            RecitationSettings(
+                userName = cur.userName,
+                lastSurah = cur.lastSurah,
+                lastAyah = cur.lastAyah,
+                lastPage = cur.lastPage,
+                micOnboardingCompleted = cur.micOnboardingCompleted,
+                khatmahStartMillis = cur.khatmahStartMillis
+            )
         }
     }
 }

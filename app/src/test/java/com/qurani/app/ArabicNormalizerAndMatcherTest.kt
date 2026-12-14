@@ -82,4 +82,82 @@ class ArabicNormalizerAndMatcherTest {
         assertNotNull(res.mistakeAlert)
         assertEquals("ذلك", res.mistakeAlert?.expectedWord)
     }
+
+    @Test
+    fun ignoresSingleCharNoiseAndSupportsMergedTokens() {
+        val tokens = listOf(
+            WordToken(0, surahNumber = 109, ayahNumber = 1, pageNumber = 603, originalText = "قُلْ", normalizedText = "قل"),
+            WordToken(1, surahNumber = 109, ayahNumber = 1, pageNumber = 603, originalText = "يَـٰٓأَيُّهَا", normalizedText = "يايها"),
+            WordToken(2, surahNumber = 109, ayahNumber = 1, pageNumber = 603, originalText = "ٱلْكَـٰفِرُونَ", normalizedText = "الكافرون")
+        )
+        val matcher = WordMatcher(lookaheadWindow = 5)
+
+        // Single-char noise "د" should neither advance nor emit a MistakeAlert
+        val noiseRes = matcher.matchStreaming("د", tokens, currentIndex = 0, currentPageNumber = 603, lockSurahNoJump = true)
+        assertEquals(0, noiseRes.matchedIndex)
+        assertEquals(null, noiseRes.mistakeAlert)
+
+        // Split ASR "يا ايها" should match merged Uthmani "يايها"
+        val mergeRes = matcher.matchStreaming("يا ايها", tokens, currentIndex = 0, currentPageNumber = 603, lockSurahNoJump = true)
+        assertEquals(1, mergeRes.matchedIndex)
+    }
+
+    @Test
+    fun strictHifzFreezesCursorOnSkipAndFlagsMistake() {
+        val tokens = listOf(
+            WordToken(0, surahNumber = 1, ayahNumber = 1, pageNumber = 1, originalText = "بسم", normalizedText = "بسم"),
+            WordToken(1, surahNumber = 1, ayahNumber = 1, pageNumber = 1, originalText = "الله", normalizedText = "الله"),
+            WordToken(2, surahNumber = 1, ayahNumber = 1, pageNumber = 1, originalText = "الرحمن", normalizedText = "الرحمن"),
+            WordToken(3, surahNumber = 1, ayahNumber = 1, pageNumber = 1, originalText = "الرحيم", normalizedText = "الرحيم")
+        )
+        val matcher = WordMatcher(lookaheadWindow = 8)
+
+        // Skipping "الله" directly to "الرحمن الرحيم" must freeze cursor at 0 and flag MistakeAlert
+        val res = matcher.matchStreaming(
+            spokenRaw = "الرحمن الرحيم",
+            tokens = tokens,
+            currentIndex = 0,
+            currentPageNumber = 1,
+            lockSurahNoJump = true,
+            strictHifzMode = true
+        )
+        assertEquals(0, res.matchedIndex)
+        assertNotNull(res.mistakeAlert)
+        assertEquals("الله", res.mistakeAlert?.expectedWord)
+    }
+
+    @Test
+    fun tajweedIkhfaIqlabAndBackwardHifzWork() {
+        val tokens = listOf(
+            WordToken(0, surahNumber = 56, ayahNumber = 19, pageNumber = 535, originalText = "لَّا", normalizedText = "لا"),
+            WordToken(1, surahNumber = 56, ayahNumber = 19, pageNumber = 535, originalText = "يُصَدَّعُونَ", normalizedText = "يصدعون"),
+            WordToken(2, surahNumber = 56, ayahNumber = 19, pageNumber = 535, originalText = "عَنْهَا", normalizedText = "عنها"),
+            WordToken(3, surahNumber = 56, ayahNumber = 19, pageNumber = 535, originalText = "وَلَا", normalizedText = "ولا"),
+            WordToken(4, surahNumber = 56, ayahNumber = 19, pageNumber = 535, originalText = "يُنزِفُونَ", normalizedText = "ينزفون")
+        )
+        val matcher = WordMatcher(lookaheadWindow = 8)
+
+        // Ikhfa phonetic match: "يزفون" matches "ينزفون"
+        val ikhfaRes = matcher.matchStreaming(
+            spokenRaw = "يزفون",
+            tokens = tokens,
+            currentIndex = 3,
+            currentPageNumber = 535,
+            lockSurahNoJump = true,
+            strictHifzMode = true
+        )
+        assertEquals(4, ikhfaRes.matchedIndex)
+
+        // Backward repeat in strict Hifz: repeating "لا يصدعون" from index 4 jumps back to 1
+        val backRes = matcher.matchStreaming(
+            spokenRaw = "لا يصدعون",
+            tokens = tokens,
+            currentIndex = 4,
+            currentPageNumber = 535,
+            lockSurahNoJump = true,
+            strictHifzMode = true,
+            maxReachedHifzIndex = 4
+        )
+        assertEquals(1, backRes.matchedIndex)
+    }
 }

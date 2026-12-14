@@ -14,6 +14,7 @@ import com.qurani.app.data.local.SettingsDataStore
 import com.qurani.app.data.local.WordMatcher
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.Ayah
+import com.qurani.app.data.model.HifzRangeSession
 import com.qurani.app.data.model.MistakeAlert
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
@@ -26,11 +27,15 @@ import com.qurani.app.data.model.TextTone
 import com.qurani.app.voice.DailyReminderWorker
 import com.qurani.app.voice.OfflineAudioPlayer
 import com.qurani.app.voice.SherpaRecitationEngine
+import com.qurani.app.voice.SurahAudioDownloader
 import com.qurani.app.voice.VoiceEngineState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,6 +47,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val db = QuraniDatabase.getInstance(application)
     private val speechEngine = SherpaRecitationEngine(application)
     private val audioPlayer = OfflineAudioPlayer(application)
+    private val audioDownloader = SurahAudioDownloader(application)
     private val matcher = WordMatcher(lookaheadWindow = 8)
 
     val settings: StateFlow<RecitationSettings> = settingsStore.settingsFlow
@@ -64,6 +70,9 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
     val voiceState: StateFlow<VoiceEngineState> = speechEngine.state
     val playingSurah: StateFlow<Int?> = audioPlayer.playingSurah
+    val downloadingProgress: StateFlow<Map<Int, Float>> = audioDownloader.downloadingProgress
+    val audioDownloadedTick: StateFlow<Int> = audioDownloader.downloadedTick
+    val audioDownloadError: StateFlow<String?> = audioDownloader.lastError
 
     private val _surahs = MutableStateFlow<List<Surah>>(emptyList())
     val surahs: StateFlow<List<Surah>> = _surahs.asStateFlow()
@@ -89,6 +98,23 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val _mistakeAlert = MutableStateFlow<MistakeAlert?>(null)
     val mistakeAlert: StateFlow<MistakeAlert?> = _mistakeAlert.asStateFlow()
 
+    private val _hifzRangeSession = MutableStateFlow<HifzRangeSession?>(null)
+    val hifzRangeSession: StateFlow<HifzRangeSession?> = _hifzRangeSession.asStateFlow()
+
+    private val _isAutoLockedSurah = MutableStateFlow(false)
+    val isAutoLockedSurah: StateFlow<Boolean> = _isAutoLockedSurah.asStateFlow()
+
+    private val _hintFirstLetter = MutableStateFlow<String?>(null)
+    val hintFirstLetter: StateFlow<String?> = _hintFirstLetter.asStateFlow()
+
+    private var autoLockSurahCandidate: Int = -1
+    private var autoLockConsecutiveHits: Int = 0
+    private var maxReachedHifzIndex: Int = -1
+    private var pendingMistakeIndex: Int = -1
+    private var pendingMistakeHits: Int = 0
+    private var pendingMistakeTimeMs: Long = 0L
+    private var mistakeAutoHideJob: Job? = null
+
     private val _searchResults = MutableStateFlow<List<Ayah>>(emptyList())
     val searchResults: StateFlow<List<Ayah>> = _searchResults.asStateFlow()
 
@@ -102,6 +128,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             _pages.value = repository.getPagesList()
             val savedPage = settings.value.lastPage.coerceIn(1, (_pages.value.size).coerceAtLeast(1))
             _currentPageNumber.value = savedPage
+            speechEngine.initModel("asr-quran")
         }
 
         viewModelScope.launch {
@@ -112,11 +139,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            speechEngine.partialTranscript.collectLatest { spoken ->
-                if (spoken.isBlank()) return@collectLatest
+            speechEngine.partialTranscript.collect { spoken ->
+                if (spoken.isBlank()) return@collect
                 _lastHeardText.value = spoken
                 val tokens = repository.getAllTokens()
-                if (tokens.isEmpty()) return@collectLatest
+                if (tokens.isEmpty()) return@collect
 
                 val visiblePage = _currentPageNumber.value
                 val activeTok = _activeWordGlobalIndex.value.let { idx ->
@@ -129,29 +156,96 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val cfg = settings.value
+                val effectiveLockSurah = cfg.lockSurahNoJump || _isAutoLockedSurah.value
+                val effectiveStrictHifz = cfg.hifzHideMode && cfg.strictHifzMode
                 val result = matcher.matchStreaming(
                     spokenRaw = spoken,
                     tokens = tokens,
                     currentIndex = currentIdx,
                     currentPageNumber = visiblePage,
                     sensitivityThreshold = cfg.trackingSensitivity,
-                    lockSurahNoJump = cfg.lockSurahNoJump
+                    lockSurahNoJump = effectiveLockSurah,
+                    strictHifzMode = effectiveStrictHifz,
+                    maxReachedHifzIndex = maxReachedHifzIndex
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
+                    mistakeAutoHideJob?.cancel()
                     _mistakeAlert.value = null
+                    if (result.matchedIndex != currentIdx) {
+                        _hintFirstLetter.value = null
+                        pendingMistakeIndex = -1
+                        pendingMistakeHits = 0
+                    }
+                }
+                if (effectiveStrictHifz && result.matchedIndex > maxReachedHifzIndex) {
+                    maxReachedHifzIndex = result.matchedIndex
                 }
 
-                if (result.mistakeAlert != null && cfg.errorAlertEnabled) {
-                    _mistakeAlert.value = result.mistakeAlert
-                    if (cfg.showMistakes) {
-                        _missedWordIndices.value = _missedWordIndices.value + result.mistakeAlert.wordGlobalIndex
+                // Auto-Lock Surah after 4 consecutive matched words in the same Surah
+                if (result.matchedIndex != currentIdx && !cfg.lockSurahNoJump && cfg.autoLockSurahEnabled && !_isAutoLockedSurah.value) {
+                    val matchedTok = tokens.getOrNull(result.matchedIndex)
+                    if (matchedTok != null) {
+                        if (matchedTok.surahNumber == autoLockSurahCandidate) {
+                            autoLockConsecutiveHits++
+                        } else {
+                            autoLockSurahCandidate = matchedTok.surahNumber
+                            autoLockConsecutiveHits = 1
+                        }
+                        if (autoLockConsecutiveHits >= 4) {
+                            _isAutoLockedSurah.value = true
+                        }
                     }
                 }
 
+                if (result.mistakeAlert != null && cfg.errorAlertEnabled) {
+                    val nowMs = System.currentTimeMillis()
+                    if (pendingMistakeIndex == result.mistakeAlert.wordGlobalIndex && (nowMs - pendingMistakeTimeMs) <= 2200L) {
+                        pendingMistakeHits++
+                    } else {
+                        pendingMistakeIndex = result.mistakeAlert.wordGlobalIndex
+                        pendingMistakeHits = 1
+                    }
+                    pendingMistakeTimeMs = nowMs
+
+                    if (pendingMistakeHits >= 2) {
+                        _mistakeAlert.value = result.mistakeAlert.copy(isHifzMasked = effectiveStrictHifz)
+                        mistakeAutoHideJob?.cancel()
+                        mistakeAutoHideJob = viewModelScope.launch {
+                            delay(2400L)
+                            _mistakeAlert.value = null
+                        }
+                        _hifzRangeSession.value?.let { rng ->
+                            if (!rng.completed) {
+                                _hifzRangeSession.value = rng.copy(mistakesCount = rng.mistakesCount + 1)
+                            }
+                        }
+                    }
+                }
+
+                if (result.matchedIndex > currentIdx) {
+                    speechEngine.trimConsumedAudio()
+                }
                 _activeWordGlobalIndex.value = result.matchedIndex
                 if (cfg.hifzHideMode) {
-                    _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
+                    if (effectiveStrictHifz) {
+                        if (result.matchedIndex > currentIdx && result.matchedIndex <= currentIdx + 2) {
+                            _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
+                        }
+                    } else {
+                        _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
+                    }
+                }
+                _hifzRangeSession.value?.let { rng ->
+                    if (!rng.completed && result.matchedIndex >= rng.endGlobalWordIndex) {
+                        _hifzRangeSession.value = rng.copy(
+                            completed = true,
+                            mistakesCount = rng.mistakesCount + result.missedIndices.size
+                        )
+                        stopRecitation()
+                    } else if (!rng.completed && result.missedIndices.isNotEmpty()) {
+                        _hifzRangeSession.value = rng.copy(mistakesCount = rng.mistakesCount + result.missedIndices.size)
+                    }
                 }
                 if (result.missedIndices.isNotEmpty() && cfg.showMistakes) {
                     _missedWordIndices.value = _missedWordIndices.value + result.missedIndices
@@ -159,16 +253,18 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     if (firstMissed != null) {
                         val key = "${firstMissed.surahNumber}:${firstMissed.ayahNumber}"
                         val existingCount = weakAreas.value.firstOrNull { it.ayahKey == key }?.mistakeCount ?: 0
-                        db.ayahWeakAreaDao().upsert(
-                            AyahWeakAreaEntity(
-                                ayahKey = key,
-                                surahNumber = firstMissed.surahNumber,
-                                ayahNumber = firstMissed.ayahNumber,
-                                pageNumber = firstMissed.pageNumber,
-                                mistakeCount = existingCount + 1,
-                                nextReviewMillis = System.currentTimeMillis() + 86_400_000L
+                        viewModelScope.launch {
+                            db.ayahWeakAreaDao().upsert(
+                                AyahWeakAreaEntity(
+                                    ayahKey = key,
+                                    surahNumber = firstMissed.surahNumber,
+                                    ayahNumber = firstMissed.ayahNumber,
+                                    pageNumber = firstMissed.pageNumber,
+                                    mistakeCount = existingCount + 1,
+                                    nextReviewMillis = System.currentTimeMillis() + 86_400_000L
+                                )
                             )
-                        )
+                        }
                     }
                 }
                 if (cfg.followRecitation && result.jumpedToPage != null) {
@@ -177,8 +273,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val tok = tokens.getOrNull(result.matchedIndex)
                     if (tok != null) {
-                        settingsStore.update {
-                            it.copy(lastSurah = tok.surahNumber, lastAyah = tok.ayahNumber, lastPage = tok.pageNumber)
+                        viewModelScope.launch {
+                            settingsStore.update {
+                                it.copy(lastSurah = tok.surahNumber, lastAyah = tok.ayahNumber, lastPage = tok.pageNumber)
+                            }
                         }
                     }
                 }
@@ -229,31 +327,71 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         selectPage(page)
     }
 
-    fun startHifzRangeDrill(surahNumber: Int, startAyah: Int) {
+    fun startHifzRangeDrill(
+        surahNumber: Int,
+        startAyah: Int,
+        endAyah: Int = startAyah,
+        maskWords: Boolean = true
+    ) {
         val surah = _surahs.value.firstOrNull { it.number == surahNumber } ?: return
-        val ayah = surah.ayahs.firstOrNull { it.numberInSurah == startAyah } ?: surah.ayahs.firstOrNull() ?: return
-        val firstWordIdx = ayah.words.firstOrNull()?.globalIndex ?: -1
-        _currentPageNumber.value = ayah.page
+        val safeStart = startAyah.coerceIn(1, surah.ayahs.size.coerceAtLeast(1))
+        val safeEnd = endAyah.coerceIn(safeStart, surah.ayahs.size.coerceAtLeast(safeStart))
+        val startAyahObj = surah.ayahs.firstOrNull { it.numberInSurah == safeStart } ?: surah.ayahs.firstOrNull() ?: return
+        val endAyahObj = surah.ayahs.firstOrNull { it.numberInSurah == safeEnd } ?: startAyahObj
+        val firstWordIdx = startAyahObj.words.firstOrNull()?.globalIndex ?: -1
+        val lastWordIdx = endAyahObj.words.lastOrNull()?.globalIndex ?: firstWordIdx
+        val totalWords = surah.ayahs
+            .filter { it.numberInSurah in safeStart..safeEnd }
+            .sumOf { it.words.size }
+            .coerceAtLeast(1)
+
+        _currentPageNumber.value = startAyahObj.page
         _activeWordGlobalIndex.value = firstWordIdx
+        maxReachedHifzIndex = firstWordIdx
         _revealedHifzIndices.value = emptySet()
         _missedWordIndices.value = emptySet()
         _mistakeAlert.value = null
+        _hifzRangeSession.value = HifzRangeSession(
+            surahNumber = surahNumber,
+            surahNameAr = surah.nameAr,
+            surahNameEn = surah.nameEn,
+            startAyah = safeStart,
+            endAyah = safeEnd,
+            startGlobalWordIndex = firstWordIdx,
+            endGlobalWordIndex = lastWordIdx,
+            totalWords = totalWords
+        )
         updateSettings {
             it.copy(
-                hifzHideMode = true,
+                hifzHideMode = maskWords,
                 lockSurahNoJump = true,
                 errorAlertEnabled = true,
                 lastSurah = surahNumber,
-                lastAyah = ayah.numberInSurah,
-                lastPage = ayah.page
+                lastAyah = startAyahObj.numberInSurah,
+                lastPage = startAyahObj.page
             )
         }
+    }
+
+    fun repeatHifzRangeDrill() {
+        val rng = _hifzRangeSession.value ?: return
+        startHifzRangeDrill(
+            surahNumber = rng.surahNumber,
+            startAyah = rng.startAyah,
+            endAyah = rng.endAyah,
+            maskWords = settings.value.hifzHideMode
+        )
+    }
+
+    fun dismissHifzRangeSession() {
+        _hifzRangeSession.value = null
     }
 
     fun onWordTapped(globalWordIndex: Int, pageNumber: Int, surahNumber: Int, ayahNumber: Int) {
         _activeWordGlobalIndex.value = globalWordIndex
         _missedWordIndices.value = emptySet()
         _mistakeAlert.value = null
+        _hintFirstLetter.value = null
         _revealedHifzIndices.value = _revealedHifzIndices.value + globalWordIndex
         _currentPageNumber.value = pageNumber
         viewModelScope.launch {
@@ -261,6 +399,14 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(lastSurah = surahNumber, lastAyah = ayahNumber, lastPage = pageNumber)
             }
         }
+    }
+
+    fun unlockAutoSurah() {
+        _isAutoLockedSurah.value = false
+        autoLockConsecutiveHits = 0
+        autoLockSurahCandidate = -1
+        pendingMistakeIndex = -1
+        pendingMistakeHits = 0
     }
 
     fun revealHintNextWord() {
@@ -271,6 +417,14 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             repository.getPage(_currentPageNumber.value)?.ayahs?.firstOrNull()?.words?.firstOrNull()?.globalIndex ?: 0
         }
+        val cfg = settings.value
+        if (cfg.hifzHideMode && cfg.strictHifzMode && _hintFirstLetter.value == null) {
+            val tok = tokens[nextIdx]
+            val firstChar = tok.normalizedText.firstOrNull()?.toString() ?: tok.originalText.take(1)
+            _hintFirstLetter.value = "$firstChar..."
+            return
+        }
+        _hintFirstLetter.value = null
         _activeWordGlobalIndex.value = nextIdx
         _revealedHifzIndices.value = _revealedHifzIndices.value + nextIdx
         _mistakeAlert.value = null
@@ -320,9 +474,38 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun hasOfflineAudio(surahNumber: Int): Boolean = audioPlayer.hasOfflineAudio(surahNumber)
+    fun hasOfflineAudio(surahNumber: Int): Boolean =
+        audioPlayer.hasOfflineAudio(surahNumber, settings.value.selectedReciterId)
 
-    fun toggleSurahAudio(surahNumber: Int) = audioPlayer.toggleSurah(surahNumber)
+    fun isSurahDownloaded(surahNumber: Int): Boolean =
+        audioDownloader.isDownloaded(surahNumber, settings.value.selectedReciterId)
+
+    fun isSurahBundled(surahNumber: Int): Boolean =
+        audioPlayer.hasBundledAudio(surahNumber)
+
+    fun getSurahAudioSizeMb(surahNumber: Int): Float =
+        audioDownloader.getSurahSizeMb(surahNumber, settings.value.selectedReciterId)
+
+    fun getTotalDownloadedAudioMb(): Float = audioDownloader.getTotalDownloadedMb()
+
+    fun downloadSurahAudio(surahNumber: Int, wifiRequiredMsg: String) {
+        audioDownloader.downloadSurah(
+            surahNumber = surahNumber,
+            reciterId = settings.value.selectedReciterId,
+            wifiOnly = settings.value.downloadWifiOnly,
+            wifiRequiredMsg = wifiRequiredMsg
+        )
+    }
+
+    fun cancelSurahDownload(surahNumber: Int) = audioDownloader.cancelDownload(surahNumber)
+
+    fun deleteSurahAudio(surahNumber: Int) =
+        audioDownloader.deleteSurah(surahNumber, settings.value.selectedReciterId)
+
+    fun clearAudioDownloadError() = audioDownloader.clearError()
+
+    fun toggleSurahAudio(surahNumber: Int) =
+        audioPlayer.toggleSurah(surahNumber, settings.value.selectedReciterId)
 
     fun stopAudio() = audioPlayer.stop()
 
@@ -332,6 +515,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             _lastHeardText.value = ""
             _mistakeAlert.value = null
+            _hintFirstLetter.value = null
+            _isAutoLockedSurah.value = false
+            autoLockConsecutiveHits = 0
+            autoLockSurahCandidate = -1
             val visiblePage = _currentPageNumber.value
             val tokens = repository.getAllTokens()
             val activeTok = _activeWordGlobalIndex.value.let { if (it >= 0) tokens.getOrNull(it) else null }
@@ -341,7 +528,14 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             }
             sessionStartMillis = System.currentTimeMillis()
             sessionStartWordIndex = _activeWordGlobalIndex.value.coerceAtLeast(0)
-            speechEngine.startListening("asr-quran")
+            maxReachedHifzIndex = _activeWordGlobalIndex.value
+            pendingMistakeIndex = -1
+            pendingMistakeHits = 0
+            speechEngine.startListening(
+                modelDir = "asr-quran",
+                noiseSuppressionEnabled = settings.value.noiseSuppressionEnabled,
+                fastResponseMode = settings.value.fastResponseMode
+            )
         }
     }
 
@@ -349,6 +543,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         speechEngine.stopListening()
         _lastHeardText.value = ""
         _mistakeAlert.value = null
+        _hintFirstLetter.value = null
+        _isAutoLockedSurah.value = false
+        autoLockConsecutiveHits = 0
+        autoLockSurahCandidate = -1
         if (sessionStartMillis > 0L) {
             val durationSec = ((System.currentTimeMillis() - sessionStartMillis) / 1000L).toInt().coerceAtLeast(1)
             val wordsRecited = (_activeWordGlobalIndex.value - sessionStartWordIndex).coerceAtLeast(0)
@@ -372,6 +570,12 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
     fun searchQuran(query: String) {
         _searchResults.value = repository.search(query)
+    }
+
+    fun resetSettingsToDefaults() {
+        viewModelScope.launch {
+            settingsStore.resetToDefaults()
+        }
     }
 
     fun updateSettings(transform: (RecitationSettings) -> RecitationSettings) {

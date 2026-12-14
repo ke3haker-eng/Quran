@@ -44,7 +44,7 @@ object AyahShareHelper {
             typeface = mushafTf
         }
 
-        val ayahFormatted = "${ayah.textUthmani} ﴿${ArabicNormalizer.toArabicDigits(ayah.numberInSurah)}﴾"
+        val ayahFormatted = "${ayah.textUthmani} ﴿${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}﴾"
         val ayahLayout = StaticLayout.Builder.obtain(
             ayahFormatted, 0, ayahFormatted.length, ayahPaint, contentWidth - 40
         )
@@ -93,7 +93,7 @@ object AyahShareHelper {
             typeface = mushafTf
         }
         canvas.drawText(
-            "$surahNameAr  •  آية ${ArabicNormalizer.toArabicDigits(ayah.numberInSurah)}",
+            "$surahNameAr  •  آية ${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}",
             width / 2f,
             130f,
             headerPaint

@@ -24,7 +24,11 @@ object QuraniFonts {
         }
         return runCatching {
             Typeface.createFromAsset(context.assets, assetPath)
-        }.getOrElse { Typeface.SERIF }
+        }.getOrElse {
+            runCatching {
+                Typeface.createFromAsset(context.assets, "fonts/amiri_quran.ttf")
+            }.getOrElse { Typeface.SERIF }
+        }
     }
 
     fun uthmanic(context: Context): FontFamily {
@@ -32,7 +36,7 @@ object QuraniFonts {
         val loaded = runCatching {
             val tf = Typeface.createFromAsset(context.assets, "fonts/uthmanic_hafs.ttf")
             FontFamily(tf)
-        }.getOrElse { FontFamily.Serif }
+        }.getOrElse { amiriQuran(context) }
         uthmanicFamily = loaded
         return loaded
     }
@@ -42,7 +46,7 @@ object QuraniFonts {
         val loaded = runCatching {
             val tf = Typeface.createFromAsset(context.assets, "fonts/amiri_quran.ttf")
             FontFamily(tf)
-        }.getOrElse { uthmanic(context) }
+        }.getOrElse { FontFamily.Serif }
         amiriFamily = loaded
         return loaded
     }

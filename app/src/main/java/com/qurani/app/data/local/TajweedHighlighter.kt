@@ -16,32 +16,47 @@ object TajweedHighlighter {
     private const val KHAANJARIYAH = '\u0670'
     private const val MADD_SIGN = '\u0653'
 
+    private fun isArabicMark(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x0610..0x061A ||
+            code in 0x064B..0x065F ||
+            code == 0x0670 ||
+            code in 0x06D6..0x06ED ||
+            code in 0x08D3..0x08FF
+    }
+
+    /**
+     * Applies Tajweed colors strictly over complete base-letter + combining-marks clusters
+     * so Arabic harakat and small Quranic signs never detach or overlap.
+     */
     fun applyTajweed(text: String, enabled: Boolean): AnnotatedString {
-        if (!enabled) return AnnotatedString(text)
+        if (!enabled || text.isEmpty()) return AnnotatedString(text)
         return buildAnnotatedString {
             append(text)
             var i = 0
             while (i < text.length) {
-                val ch = text[i]
-                val next = if (i + 1 < text.length) text[i + 1] else '\u0000'
-                val next2 = if (i + 2 < text.length) text[i + 2] else '\u0000'
+                val base = text[i]
+                if (isArabicMark(base)) {
+                    i++
+                    continue
+                }
+                var end = i + 1
+                while (end < text.length && isArabicMark(text[end])) {
+                    end++
+                }
+                val clusterMarks = text.substring(i + 1, end)
 
-                // Maddah sign or Madd letter (~)
-                if (ch == MADD_SIGN || ch == KHAANJARIYAH || ch == 'آ' || next == MADD_SIGN) {
-                    val end = minOf(text.length, i + 2)
-                    addStyle(SpanStyle(color = MADD_COLOR), i, end)
+                val color = when {
+                    base == 'آ' || MADD_SIGN in clusterMarks || KHAANJARIYAH in clusterMarks -> MADD_COLOR
+                    (base == 'ن' || base == 'م') && SHADDAH in clusterMarks -> GHUNNAH_COLOR
+                    base in QALQALAH_LETTERS && SUKOON in clusterMarks -> QALQALAH_COLOR
+                    else -> null
                 }
-                // Ghunnah: Noon or Meem with Shaddah
-                if ((ch == 'ن' || ch == 'م') && (next == SHADDAH || next2 == SHADDAH)) {
-                    val end = minOf(text.length, i + 3)
-                    addStyle(SpanStyle(color = GHUNNAH_COLOR), i, end)
+
+                if (color != null) {
+                    addStyle(SpanStyle(color = color), i, end)
                 }
-                // Qalqalah: Qalqalah letter with Sukoon
-                if (ch in QALQALAH_LETTERS && next == SUKOON) {
-                    val end = minOf(text.length, i + 2)
-                    addStyle(SpanStyle(color = QALQALAH_COLOR), i, end)
-                }
-                i++
+                i = end
             }
         }
     }

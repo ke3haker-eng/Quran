@@ -30,15 +30,31 @@ android {
     }
 
     signingConfigs {
+        val envKeystore = System.getenv("KEYSTORE_FILE")
+        val resolvedKeystore = if (!envKeystore.isNullOrBlank() && file(envKeystore).exists()) {
+            file(envKeystore)
+        } else {
+            file("qurani-release.keystore")
+        }
+        val resolvedStorePass = System.getenv("KEYSTORE_PASSWORD") ?: "qurani123"
+        val resolvedAlias = System.getenv("KEY_ALIAS") ?: "qurani"
+        val resolvedKeyPass = System.getenv("KEY_PASSWORD") ?: "qurani123"
+
+        getByName("debug") {
+            if (resolvedKeystore.exists()) {
+                storeFile = resolvedKeystore
+                storePassword = resolvedStorePass
+                keyAlias = resolvedAlias
+                keyPassword = resolvedKeyPass
+            }
+        }
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_FILE")
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "qurani123"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "qurani"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "qurani123"
+            if (resolvedKeystore.exists()) {
+                storeFile = resolvedKeystore
+                storePassword = resolvedStorePass
+                keyAlias = resolvedAlias
+                keyPassword = resolvedKeyPass
             } else {
-                // Fallback to debug keystore so Release APK is directly installable in CI builds
                 val debugSigning = signingConfigs.getByName("debug")
                 storeFile = debugSigning.storeFile
                 storePassword = debugSigning.storePassword
@@ -60,6 +76,7 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

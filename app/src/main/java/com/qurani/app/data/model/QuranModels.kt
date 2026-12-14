@@ -14,7 +14,21 @@ data class MistakeAlert(
     val spokenWord: String,
     val surahNumber: Int,
     val ayahNumber: Int,
-    val wordGlobalIndex: Int
+    val wordGlobalIndex: Int,
+    val isHifzMasked: Boolean = false
+)
+
+data class HifzRangeSession(
+    val surahNumber: Int,
+    val surahNameAr: String,
+    val surahNameEn: String,
+    val startAyah: Int,
+    val endAyah: Int,
+    val startGlobalWordIndex: Int,
+    val endGlobalWordIndex: Int,
+    val totalWords: Int,
+    val completed: Boolean = false,
+    val mistakesCount: Int = 0
 )
 
 data class WordToken(
@@ -64,12 +78,18 @@ data class RecitationSettings(
     val textTone: TextTone = TextTone.STANDARD,
     val readingMode: ReadingMode = ReadingMode.READING,
     val fontStyle: MushafFontStyle = MushafFontStyle.UTHMANIC_HAFS,
-    val arabicSizeSp: Float = 26f,
+    val fitMushaf15Lines: Boolean = true,
+    val pinchToZoomEnabled: Boolean = true,
+    val arabicSizeSp: Float = 22f,
     val meaningSizeSp: Float = 14f,
-    val lineSpacingMultiplier: Float = 1.75f,
+    val lineSpacingMultiplier: Float = 1.62f,
     val followRecitation: Boolean = true,
     val showMistakes: Boolean = true,
     val lockSurahNoJump: Boolean = true,
+    val autoLockSurahEnabled: Boolean = true,
+    val noiseSuppressionEnabled: Boolean = true,
+    val strictHifzMode: Boolean = true,
+    val fastResponseMode: Boolean = true,
     val errorAlertEnabled: Boolean = true,
     val tajweedColours: Boolean = false,
     val hifzHideMode: Boolean = false,
@@ -84,6 +104,8 @@ data class RecitationSettings(
     val scrollSpeed: Float = 1.0f,
     val audioSpeed: Float = 1.0f,
     val audioLoop: Boolean = false,
+    val selectedReciterId: String = "afs",
+    val downloadWifiOnly: Boolean = false,
     val khatmahDailyPages: Int = 4,
     val khatmahStartMillis: Long = 0L,
     val highlightColorArgb: Long = 0xFF3E7BFA,

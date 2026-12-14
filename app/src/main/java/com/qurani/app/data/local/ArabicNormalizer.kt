@@ -27,12 +27,12 @@ object ArabicNormalizer {
         for (ch in noDigits) {
             when (ch) {
                 'أ', 'إ', 'آ', 'ٱ', 'ٲ', 'ٳ', 'ٵ' -> sb.append('ا')
-                'ة' -> sb.append('ه')
+                'ة', 'ۀ' -> sb.append('ه')
                 'ى', 'ی' -> sb.append('ي')
                 'ؤ' -> sb.append('و')
                 'ئ' -> sb.append('ي')
                 'ک' -> sb.append('ك')
-                'ء' -> { /* drop standalone hamza so قرءان matches قران */ }
+                'ء', '۬' -> { /* drop standalone hamza/tasheel so قرءان matches قران */ }
                 else -> sb.append(ch.lowercaseChar())
             }
         }

@@ -2,6 +2,7 @@ package com.qurani.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -35,11 +37,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -74,6 +78,9 @@ class MainActivity : ComponentActivity() {
             val missedWords by vm.missedWordIndices.collectAsState()
             val revealedHifz by vm.revealedHifzIndices.collectAsState()
             val playingSurah by vm.playingSurah.collectAsState()
+            val downloadingProgress by vm.downloadingProgress.collectAsState()
+            val audioDownloadedTick by vm.audioDownloadedTick.collectAsState()
+            val audioDownloadError by vm.audioDownloadError.collectAsState()
             val searchResults by vm.searchResults.collectAsState()
             val customTexts by vm.customTexts.collectAsState()
             val sessions by vm.sessions.collectAsState()
@@ -81,6 +88,9 @@ class MainActivity : ComponentActivity() {
             val voiceState by vm.voiceState.collectAsState()
             val lastHeardText by vm.lastHeardText.collectAsState()
             val mistakeAlert by vm.mistakeAlert.collectAsState()
+            val hifzRangeSession by vm.hifzRangeSession.collectAsState()
+            val isAutoLockedSurah by vm.isAutoLockedSurah.collectAsState()
+            val hintFirstLetter by vm.hintFirstLetter.collectAsState()
             val bookmarks by vm.bookmarks.collectAsState()
             val ayahNotes by vm.ayahNotes.collectAsState()
 
@@ -102,8 +112,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            var showSplash by remember { mutableStateOf(true) }
-            var selectedTab by remember { mutableIntStateOf(1) }
+            var showSplash by rememberSaveable { mutableStateOf(true) }
+            var selectedTab by rememberSaveable { mutableIntStateOf(1) }
             var showMicPrompt by remember { mutableStateOf(false) }
 
             val micLauncher = rememberLauncherForActivityResult(
@@ -144,6 +154,17 @@ class MainActivity : ComponentActivity() {
                                     ayahNotes = ayahNotes,
                                     customTexts = customTexts,
                                     playingSurah = playingSurah,
+                                    downloadingProgress = downloadingProgress,
+                                    audioDownloadedTick = audioDownloadedTick,
+                                    audioDownloadError = audioDownloadError,
+                                    isSurahDownloaded = vm::isSurahDownloaded,
+                                    isSurahBundled = vm::isSurahBundled,
+                                    getSurahSizeMb = vm::getSurahAudioSizeMb,
+                                    getTotalDownloadedMb = vm::getTotalDownloadedAudioMb,
+                                    onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
+                                    onCancelDownload = vm::cancelSurahDownload,
+                                    onDeleteSurahAudio = vm::deleteSurahAudio,
+                                    onUpdateSettings = vm::updateSettings,
                                     voiceState = voiceState,
                                     onContinueMushaf = { selectedTab = 1 },
                                     onOpenPage = { pageNum ->
@@ -154,8 +175,8 @@ class MainActivity : ComponentActivity() {
                                         vm.jumpToSurah(surahNum)
                                         selectedTab = 1
                                     },
-                                    onStartHifzRangeDrill = { surahNum, startAyah ->
-                                        vm.startHifzRangeDrill(surahNum, startAyah)
+                                    onStartHifzRangeDrill = { surahNum, startAyah, endAyah, maskWords ->
+                                        vm.startHifzRangeDrill(surahNum, startAyah, endAyah, maskWords)
                                         selectedTab = 1
                                     },
                                     onUpdateKhatmahDailyPages = { pagesPerDay ->
@@ -178,12 +199,19 @@ class MainActivity : ComponentActivity() {
                                     revealedHifzIndices = revealedHifz,
                                     playingSurah = playingSurah,
                                     hasOfflineAudio = vm::hasOfflineAudio,
+                                    downloadingProgress = downloadingProgress,
+                                    audioDownloadedTick = audioDownloadedTick,
+                                    onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
+                                    onCancelDownload = vm::cancelSurahDownload,
                                     settings = settings,
                                     themeColors = themeColors,
                                     strings = strings,
                                     voiceState = voiceState,
                                     lastHeardText = lastHeardText,
                                     mistakeAlert = mistakeAlert,
+                                    hifzRangeSession = hifzRangeSession,
+                                    isAutoLockedSurah = isAutoLockedSurah,
+                                    hintFirstLetter = hintFirstLetter,
                                     bookmarks = bookmarks,
                                     ayahNotes = ayahNotes,
                                     searchResults = searchResults,
@@ -192,6 +220,7 @@ class MainActivity : ComponentActivity() {
                                     onSelectJuz = vm::jumpToJuz,
                                     onWordTapped = vm::onWordTapped,
                                     onHintNextWord = vm::revealHintNextWord,
+                                    onUnlockAutoSurah = vm::unlockAutoSurah,
                                     onDismissMistakeAlert = vm::dismissMistakeAlert,
                                     onToggleBookmark = vm::toggleBookmark,
                                     onSaveAyahNote = vm::saveAyahNote,
@@ -204,7 +233,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onSearch = vm::searchQuran,
-                                    onUpdateSettings = vm::updateSettings
+                                    onUpdateSettings = vm::updateSettings,
+                                    onRepeatHifzRange = vm::repeatHifzRangeDrill,
+                                    onDismissHifzRange = vm::dismissHifzRangeSession,
+                                    onResetDefaults = vm::resetSettingsToDefaults
                                 )
                                 2 -> ScoresScreen(
                                     sessions = sessions,
@@ -217,18 +249,29 @@ class MainActivity : ComponentActivity() {
                                     strings = strings,
                                     onLanguageChange = vm::setLanguage,
                                     onDailyReminderChange = vm::setDailyReminder,
-                                    onNameChange = { name -> vm.updateSettings { it.copy(userName = name) } }
+                                    onNameChange = { name -> vm.updateSettings { it.copy(userName = name) } },
+                                    onResetDefaults = vm::resetSettingsToDefaults
                                 )
                             }
 
+                            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
                             FloatingBottomBar(
                                 selectedTab = selectedTab,
                                 strings = strings,
                                 isDark = themeColors.isDark,
+                                isCompact = isLandscape,
                                 onSelectTab = { selectedTab = it },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 16.dp, vertical = 22.dp)
+                                modifier = if (isLandscape) {
+                                    Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(start = 16.dp, bottom = 10.dp)
+                                        .widthIn(max = 310.dp)
+                                } else {
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 16.dp, vertical = 22.dp)
+                                        .fillMaxWidth()
+                                }
                             )
 
                             if (showMicPrompt) {
@@ -254,24 +297,25 @@ private fun FloatingBottomBar(
     selectedTab: Int,
     strings: com.qurani.app.ui.i18n.AppStrings,
     isDark: Boolean,
+    isCompact: Boolean = false,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val barBg = if (isDark) Color(0xE622252E) else Color(0xEB2F333D)
+    val itemVertPad = if (isCompact) 4.dp else 8.dp
 
     Surface(
         shape = RoundedCornerShape(34.dp),
         color = barBg,
         shadowElevation = 12.dp,
         modifier = modifier
-            .fillMaxWidth()
             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(34.dp))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = if (isCompact) 6.dp else 8.dp, vertical = if (isCompact) 3.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -287,7 +331,7 @@ private fun FloatingBottomBar(
                         .clip(RoundedCornerShape(26.dp))
                         .background(if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                         .clickable { onSelectTab(idx) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = itemVertPad),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {

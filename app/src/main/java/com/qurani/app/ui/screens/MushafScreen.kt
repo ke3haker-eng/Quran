@@ -1,6 +1,8 @@
 package com.qurani.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,7 +12,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +50,8 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,12 +78,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -102,7 +115,9 @@ import com.qurani.app.data.local.AyahNoteEntity
 import com.qurani.app.data.local.AyahShareHelper
 import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.TajweedHighlighter
+import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.Ayah
+import com.qurani.app.data.model.HifzRangeSession
 import com.qurani.app.data.model.MistakeAlert
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
@@ -131,12 +146,19 @@ fun MushafScreen(
     revealedHifzIndices: Set<Int>,
     playingSurah: Int?,
     hasOfflineAudio: (Int) -> Boolean,
+    downloadingProgress: Map<Int, Float> = emptyMap(),
+    audioDownloadedTick: Int = 0,
+    onDownloadSurah: (Int) -> Unit = {},
+    onCancelDownload: (Int) -> Unit = {},
     settings: RecitationSettings,
     themeColors: ThemeColors,
     strings: AppStrings,
     voiceState: VoiceEngineState,
     lastHeardText: String,
     mistakeAlert: MistakeAlert?,
+    hifzRangeSession: HifzRangeSession?,
+    isAutoLockedSurah: Boolean = false,
+    hintFirstLetter: String? = null,
     bookmarks: List<BookmarkEntity>,
     ayahNotes: List<AyahNoteEntity>,
     searchResults: List<Ayah>,
@@ -145,17 +167,24 @@ fun MushafScreen(
     onSelectJuz: (Int) -> Unit,
     onWordTapped: (Int, Int, Int, Int) -> Unit,
     onHintNextWord: () -> Unit,
+    onUnlockAutoSurah: () -> Unit = {},
     onDismissMistakeAlert: () -> Unit,
     onToggleBookmark: (Ayah) -> Unit,
     onSaveAyahNote: (Ayah, String) -> Unit,
     onToggleSurahAudio: (Int) -> Unit,
     onToggleRecite: () -> Unit,
     onSearch: (String) -> Unit,
-    onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit
+    onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit,
+    onRepeatHifzRange: () -> Unit,
+    onDismissHifzRange: () -> Unit,
+    onResetDefaults: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var landscapeTwoPageSpread by remember { mutableStateOf(false) }
+    val isWideScreen = isLandscape && landscapeTwoPageSpread
     var controlsVisible by remember { mutableStateOf(true) }
     var showDisplaySheet by remember { mutableStateOf(false) }
     var showQuickJumpSheet by remember { mutableStateOf(false) }
@@ -203,6 +232,8 @@ fun MushafScreen(
     val useArabicHeader = settings.arabicPageHeadings
     val currentSurahNum = currentPage?.primarySurahNumber ?: 1
     val surahMap = remember(surahs) { surahs.associateBy { it.number } }
+    val bookmarkedKeys = remember(bookmarks) { bookmarks.map { it.ayahKey }.toSet() }
+    val notedKeys = remember(ayahNotes) { ayahNotes.map { it.ayahKey }.toSet() }
 
     Box(
         modifier = Modifier
@@ -233,6 +264,8 @@ fun MushafScreen(
                                 MushafPageContent(
                                     page = rightPage,
                                     surahMap = surahMap,
+                                    bookmarkedKeys = bookmarkedKeys,
+                                    notedKeys = notedKeys,
                                     controlsVisible = controlsVisible,
                                     settings = settings,
                                     themeColors = themeColors,
@@ -241,7 +274,11 @@ fun MushafScreen(
                                     missedWordIndices = missedWordIndices,
                                     revealedHifzIndices = revealedHifzIndices,
                                     onWordTapped = onWordTapped,
-                                    onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah }
+                                    isLandscape = isLandscape,
+                                    isDualSpread = isWideScreen,
+                                    onToggleDualSpread = { landscapeTwoPageSpread = it },
+                                    onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
+                                    onUpdateSettings = onUpdateSettings
                                 )
                             }
                         }
@@ -256,6 +293,8 @@ fun MushafScreen(
                                 MushafPageContent(
                                     page = leftPage,
                                     surahMap = surahMap,
+                                    bookmarkedKeys = bookmarkedKeys,
+                                    notedKeys = notedKeys,
                                     controlsVisible = controlsVisible,
                                     settings = settings,
                                     themeColors = themeColors,
@@ -264,7 +303,11 @@ fun MushafScreen(
                                     missedWordIndices = missedWordIndices,
                                     revealedHifzIndices = revealedHifzIndices,
                                     onWordTapped = onWordTapped,
-                                    onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah }
+                                    isLandscape = isLandscape,
+                                    isDualSpread = isWideScreen,
+                                    onToggleDualSpread = { landscapeTwoPageSpread = it },
+                                    onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
+                                    onUpdateSettings = onUpdateSettings
                                 )
                             }
                         }
@@ -275,6 +318,8 @@ fun MushafScreen(
                         MushafPageContent(
                             page = page,
                             surahMap = surahMap,
+                            bookmarkedKeys = bookmarkedKeys,
+                            notedKeys = notedKeys,
                             controlsVisible = controlsVisible,
                             settings = settings,
                             themeColors = themeColors,
@@ -283,7 +328,11 @@ fun MushafScreen(
                             missedWordIndices = missedWordIndices,
                             revealedHifzIndices = revealedHifzIndices,
                             onWordTapped = onWordTapped,
-                            onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah }
+                            isLandscape = isLandscape,
+                            isDualSpread = isWideScreen,
+                            onToggleDualSpread = { landscapeTwoPageSpread = it },
+                            onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
+                            onUpdateSettings = onUpdateSettings
                         )
                     }
                 }
@@ -352,7 +401,38 @@ fun MushafScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (hasOfflineAudio(currentSurahNum)) {
+                        if (isAutoLockedSurah && isListening) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = themeColors.accent.copy(alpha = 0.90f),
+                                modifier = Modifier.clickable { onUnlockAutoSurah() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_lock),
+                                        contentDescription = strings.unlockSurahHint,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = strings.surahLockedShort,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+                        }
+                        val canPlaySurah = remember(currentSurahNum, settings.selectedReciterId, audioDownloadedTick) {
+                            hasOfflineAudio(currentSurahNum)
+                        }
+                        val dlProg = downloadingProgress[currentSurahNum]
+                        if (canPlaySurah) {
                             IconButton(
                                 onClick = { onToggleSurahAudio(currentSurahNum) },
                                 modifier = Modifier.size(30.dp)
@@ -362,6 +442,30 @@ fun MushafScreen(
                                         if (playingSurah == currentSurahNum) R.drawable.ic_stop else R.drawable.ic_practice
                                     ),
                                     contentDescription = strings.playSurahAudio,
+                                    tint = themeColors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else if (dlProg != null) {
+                            IconButton(
+                                onClick = { onCancelDownload(currentSurahNum) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    progress = { dlProg },
+                                    strokeWidth = 2.5.dp,
+                                    color = themeColors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { onDownloadSurah(currentSurahNum) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_download),
+                                    contentDescription = strings.downloadSurah,
                                     tint = themeColors.accent,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -390,47 +494,52 @@ fun MushafScreen(
         }
 
         // Instant Mistake Alert Pill (Surah-locked correction banner)
+        // Compact single-line floating Mistake Pill
         AnimatedVisibility(
             visible = mistakeAlert != null && settings.errorAlertEnabled,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 162.dp, start = 18.dp, end = 18.dp)
+            modifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 66.dp, end = 16.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 156.dp, start = 24.dp, end = 24.dp)
+            }
         ) {
             mistakeAlert?.let { alert ->
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF3A161C).copy(alpha = 0.96f),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.border(1.5.dp, Color(0xFFE05263), RoundedCornerShape(20.dp))
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF3A161C).copy(alpha = 0.94f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.border(1.dp, Color(0xFFE05263).copy(alpha = 0.75f), RoundedCornerShape(50))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${strings.mistakeExpectedPrefix} «${alert.expectedWord}»",
-                                color = Color(0xFFFFD6DC),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = QuraniFonts.mushaf(context, settings.fontStyle)
-                            )
-                            Text(
-                                text = "${strings.mistakeHeardPrefix} ${alert.spokenWord}",
-                                color = Color(0xFFE99AA5),
-                                fontSize = 12.sp,
-                                fontFamily = QuraniFonts.uiArabic(context)
-                            )
+                        val alertText = if (alert.isHifzMasked) {
+                            strings.mistakeHifzRetryMsg
+                        } else {
+                            "${strings.mistakeExpectedPrefix} «${alert.expectedWord}»"
                         }
-                        IconButton(onClick = onDismissMistakeAlert, modifier = Modifier.size(28.dp)) {
+                        Text(
+                            text = alertText,
+                            color = Color(0xFFFFD6DC),
+                            fontSize = if (alert.isHifzMasked) 12.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            fontFamily = if (alert.isHifzMasked) QuraniFonts.uiArabic(context) else QuraniFonts.mushaf(context, settings.fontStyle)
+                        )
+                        IconButton(onClick = onDismissMistakeAlert, modifier = Modifier.size(20.dp)) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_close),
                                 contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                tint = Color(0xFFFFD6DC),
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
@@ -438,14 +547,94 @@ fun MushafScreen(
             }
         }
 
+        // Active Hifz Range Chip & Completion Dialog
+        if (hifzRangeSession != null && !hifzRangeSession.completed) {
+            val sName = if (settings.language == AppLanguage.AR) hifzRangeSession.surahNameAr else hifzRangeSession.surahNameEn
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = themeColors.surfaceElevated.copy(alpha = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 104.dp)
+                    .border(1.dp, themeColors.accent.copy(alpha = 0.5f), RoundedCornerShape(50))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "$sName (${hifzRangeSession.startAyah}-${hifzRangeSession.endAyah})",
+                        color = themeColors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    IconButton(onClick = onDismissHifzRange, modifier = Modifier.size(18.dp)) {
+                        Icon(painterResource(R.drawable.ic_close), null, tint = themeColors.textSecondary, modifier = Modifier.size(12.dp))
+                    }
+                }
+            }
+        }
+
+        if (hifzRangeSession != null && hifzRangeSession.completed) {
+            val acc = (((hifzRangeSession.totalWords - hifzRangeSession.mistakesCount).coerceAtLeast(0).toFloat() /
+                hifzRangeSession.totalWords.coerceAtLeast(1).toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            val sName = if (settings.language == AppLanguage.AR) hifzRangeSession.surahNameAr else hifzRangeSession.surahNameEn
+            AlertDialog(
+                onDismissRequest = onDismissHifzRange,
+                containerColor = themeColors.surface,
+                title = {
+                    Text(
+                        text = strings.hifzRangeCompleteTitle,
+                        color = themeColors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "$sName (${hifzRangeSession.startAyah}-${hifzRangeSession.endAyah})",
+                            color = themeColors.textSecondary,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                        Text(
+                            text = "${strings.hifzRangeAccuracyLabel}: $acc%",
+                            color = themeColors.accent,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = onRepeatHifzRange) {
+                        Text(strings.repeatRangeBtn, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissHifzRange) {
+                        Text(strings.cancelBtn, color = themeColors.textPrimary, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                }
+            )
+        }
+
         // Bottom Floating Recite / Hint / Search / Tune Pill
         AnimatedVisibility(
             visible = controlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 98.dp, start = 16.dp, end = 16.dp)
+            modifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 10.dp, end = 16.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 98.dp, start = 16.dp, end = 16.dp)
+            }
         ) {
             if (isListening) {
                 Row(
@@ -508,13 +697,18 @@ fun MushafScreen(
                             color = themeColors.accent,
                             modifier = Modifier.clickable { onHintNextWord() }
                         ) {
+                            val hintLabel = if (!hintFirstLetter.isNullOrBlank()) {
+                                "${strings.hintNextWord} ($hintFirstLetter)"
+                            } else {
+                                strings.hintNextWord
+                            }
                             Text(
-                                text = strings.hintNextWord,
+                                text = hintLabel,
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = QuraniFonts.uiArabic(context),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                             )
                         }
                     }
@@ -705,6 +899,7 @@ fun MushafScreen(
                     themeColors = themeColors,
                     strings = strings,
                     onUpdateSettings = onUpdateSettings,
+                    onResetDefaults = onResetDefaults,
                     onClose = { showDisplaySheet = false }
                 )
             }
@@ -775,6 +970,8 @@ private sealed interface PageSegment {
 private fun MushafPageContent(
     page: QuranPage,
     surahMap: Map<Int, Surah>,
+    bookmarkedKeys: Set<String>,
+    notedKeys: Set<String>,
     controlsVisible: Boolean,
     settings: RecitationSettings,
     themeColors: ThemeColors,
@@ -782,14 +979,17 @@ private fun MushafPageContent(
     activeWordGlobalIndex: Int,
     missedWordIndices: Set<Int>,
     revealedHifzIndices: Set<Int>,
+    isLandscape: Boolean = false,
+    isDualSpread: Boolean = false,
+    onToggleDualSpread: (Boolean) -> Unit = {},
     onWordTapped: (Int, Int, Int, Int) -> Unit,
-    onAyahLongPress: (Ayah) -> Unit
+    onAyahLongPress: (Ayah) -> Unit,
+    onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val uthmanicFont = remember(settings.fontStyle) { QuraniFonts.mushaf(context, settings.fontStyle) }
     val uiFont = remember { QuraniFonts.uiArabic(context) }
-    val effectiveArabicSize = settings.arabicSizeSp
 
     val activeAyahKey = remember(activeWordGlobalIndex, page) {
         page.ayahs.firstOrNull { ayah ->
@@ -816,31 +1016,93 @@ private fun MushafPageContent(
         out
     }
 
-    LaunchedEffect(activeWordGlobalIndex) {
-        if (settings.autoScrollEnabled && activeWordGlobalIndex >= 0) {
-            val pageTokens = page.ayahs.flatMap { it.words }
-            val localPos = pageTokens.indexOfFirst { it.globalIndex == activeWordGlobalIndex }
-            if (localPos >= 0 && pageTokens.isNotEmpty() && scrollState.maxValue > 0) {
-                val fraction = (localPos.toFloat() / pageTokens.size.toFloat()).coerceIn(0f, 1f)
-                val targetY = (scrollState.maxValue * fraction).toInt()
+    var activeLineCenterYInPage by remember(page.pageNumber) { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(activeWordGlobalIndex, activeLineCenterYInPage) {
+        val isPortraitFullFit = settings.fitMushaf15Lines && settings.readingMode == ReadingMode.READING && !isLandscape
+        if (settings.autoScrollEnabled && activeWordGlobalIndex >= 0 && scrollState.maxValue > 0 && !isPortraitFullFit) {
+            val lineY = activeLineCenterYInPage
+            val targetY = if (lineY != null && scrollState.viewportSize > 0) {
+                (lineY - scrollState.viewportSize * 0.42f).toInt().coerceIn(0, scrollState.maxValue)
+            } else {
+                val pageTokens = page.ayahs.flatMap { it.words }
+                val localPos = pageTokens.indexOfFirst { it.globalIndex == activeWordGlobalIndex }
+                if (localPos >= 0 && pageTokens.isNotEmpty()) {
+                    val fraction = (localPos.toFloat() / pageTokens.size.toFloat()).coerceIn(0f, 1f)
+                    (scrollState.maxValue * fraction).toInt()
+                } else {
+                    scrollState.value
+                }
+            }
+            if (kotlin.math.abs(targetY - scrollState.value) > 18) {
                 scrollState.animateScrollTo(
                     value = targetY,
-                    animationSpec = tween(durationMillis = (500 / settings.scrollSpeed).toInt().coerceIn(200, 900))
+                    animationSpec = tween(durationMillis = (420 / settings.scrollSpeed).toInt().coerceIn(180, 800))
                 )
             }
         }
     }
 
-    val topPad = if (controlsVisible) 108.dp else 38.dp
-    val bottomPad = if (controlsVisible) 174.dp else 44.dp
+    val topPad = if (controlsVisible) (if (isLandscape) 72.dp else 100.dp) else 26.dp
+    val bottomPad = if (controlsVisible) (if (isLandscape) 74.dp else 160.dp) else 30.dp
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(top = topPad, bottom = bottomPad, start = 14.dp, end = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .pointerInput(settings.pinchToZoomEnabled, settings.arabicSizeSp, settings.fitMushaf15Lines) {
+                if (!settings.pinchToZoomEnabled) return@pointerInput
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (isLandscape && zoom < 0.88f && !isDualSpread) {
+                                onToggleDualSpread(true)
+                                event.changes.forEach { it.consume() }
+                            } else if (isLandscape && zoom > 1.12f && isDualSpread) {
+                                onToggleDualSpread(false)
+                                event.changes.forEach { it.consume() }
+                            } else if (kotlin.math.abs(zoom - 1f) > 0.015f) {
+                                val baseSize = if (settings.fitMushaf15Lines) 20f else settings.arabicSizeSp
+                                val nextSize = (baseSize * zoom).coerceIn(14f, 42f)
+                                onUpdateSettings {
+                                    it.copy(
+                                        fitMushaf15Lines = false,
+                                        arabicSizeSp = nextSize
+                                    )
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                        if (pressedCount == 0) break
+                    }
+                }
+            }
     ) {
+        val headerCount = segments.count { it is PageSegment.SurahHeader }
+        val totalChars = remember(page) { page.ayahs.sumOf { it.textUthmani.length } }
+        val isFit15Mode = settings.fitMushaf15Lines && settings.readingMode == ReadingMode.READING
+        val effectiveLineSpacing = if (isFit15Mode) 1.56f else settings.lineSpacingMultiplier
+        val effectiveArabicSize = if (isFit15Mode) {
+            val availH = (maxHeight.value - topPad.value - bottomPad.value - 28f - headerCount * 78f).coerceAtLeast(240f)
+            val targetLines = if (page.pageNumber <= 2) 8.5f else 15.2f
+            val lineH = (availH / targetLines).coerceIn(22f, 40f)
+            val byHeight = lineH / effectiveLineSpacing
+            val widthCharsScale = ((maxWidth.value - 44f) / 360f).coerceIn(0.85f, 1.35f)
+            val densityScale = if (totalChars > 720) 0.94f else 1.0f
+            (byHeight * widthCharsScale * densityScale).coerceIn(15.5f, 26f)
+        } else {
+            settings.arabicSizeSp
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = topPad, bottom = bottomPad, start = 10.dp, end = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         // Subtle Mushaf page frame
         Column(
             modifier = Modifier
@@ -879,20 +1141,35 @@ private fun MushafPageContent(
                         }
 
                         is PageSegment.AyahBlock -> {
-                            ContinuousMushafAyahBlock(
-                                ayahs = seg.ayahs,
-                                pageNumber = page.pageNumber,
-                                effectiveArabicSize = effectiveArabicSize,
-                                settings = settings,
-                                themeColors = themeColors,
-                                uthmanicFont = uthmanicFont,
-                                activeWordGlobalIndex = activeWordGlobalIndex,
-                                activeAyahKey = activeAyahKey,
-                                missedWordIndices = missedWordIndices,
-                                revealedHifzIndices = revealedHifzIndices,
-                                onWordTapped = onWordTapped,
-                                onAyahLongPress = onAyahLongPress
-                            )
+                            var blockTopY by remember { mutableFloatStateOf(0f) }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coords ->
+                                        blockTopY = coords.positionInParent().y
+                                    }
+                            ) {
+                                ContinuousMushafAyahBlock(
+                                    ayahs = seg.ayahs,
+                                    pageNumber = page.pageNumber,
+                                    bookmarkedKeys = bookmarkedKeys,
+                                    notedKeys = notedKeys,
+                                    effectiveArabicSize = effectiveArabicSize,
+                                    effectiveLineSpacing = effectiveLineSpacing,
+                                    settings = settings,
+                                    themeColors = themeColors,
+                                    uthmanicFont = uthmanicFont,
+                                    activeWordGlobalIndex = activeWordGlobalIndex,
+                                    activeAyahKey = activeAyahKey,
+                                    missedWordIndices = missedWordIndices,
+                                    revealedHifzIndices = revealedHifzIndices,
+                                    onActiveLineCenterY = { localY ->
+                                        activeLineCenterYInPage = blockTopY + localY
+                                    },
+                                    onWordTapped = onWordTapped,
+                                    onAyahLongPress = onAyahLongPress
+                                )
+                            }
                         }
                     }
                 }
@@ -1040,11 +1317,15 @@ private fun MushafPageContent(
     }
 }
 
+    }
 @Composable
 private fun ContinuousMushafAyahBlock(
     ayahs: List<Ayah>,
     pageNumber: Int,
+    bookmarkedKeys: Set<String>,
+    notedKeys: Set<String>,
     effectiveArabicSize: Float,
+    effectiveLineSpacing: Float,
     settings: RecitationSettings,
     themeColors: ThemeColors,
     uthmanicFont: FontFamily,
@@ -1052,14 +1333,25 @@ private fun ContinuousMushafAyahBlock(
     activeAyahKey: Pair<Int, Int>?,
     missedWordIndices: Set<Int>,
     revealedHifzIndices: Set<Int>,
+    onActiveLineCenterY: (Float) -> Unit = {},
     onWordTapped: (Int, Int, Int, Int) -> Unit,
     onAyahLongPress: (Ayah) -> Unit
 ) {
     val ayahLookup = remember(ayahs) {
         ayahs.associateBy { "${it.surahNumber}:${it.numberInSurah}" }
     }
+    val tajweedCache = remember(ayahs, settings.tajweedColours) {
+        if (!settings.tajweedColours) emptyMap()
+        else buildMap {
+            ayahs.forEach { ayah ->
+                ayah.words.forEach { tok ->
+                    put(tok.globalIndex, TajweedHighlighter.applyTajweed(tok.originalText, true))
+                }
+            }
+        }
+    }
 
-    val annotated = remember(
+    val wordRangesResult = remember(
         ayahs,
         activeWordGlobalIndex,
         activeAyahKey,
@@ -1071,7 +1363,9 @@ private fun ContinuousMushafAyahBlock(
         settings.cursorStyle,
         themeColors
     ) {
-        buildAnnotatedString {
+        var activeRange: IntRange? = null
+        val missedRanges = mutableListOf<IntRange>()
+        val text = buildAnnotatedString {
             ayahs.forEach { ayah ->
                 val ayahDimmed = settings.spotlightMode && activeAyahKey != null &&
                     activeAyahKey != (ayah.surahNumber to ayah.numberInSurah)
@@ -1089,21 +1383,18 @@ private fun ContinuousMushafAyahBlock(
                         annotation = "${token.globalIndex}|${ayah.surahNumber}|${ayah.numberInSurah}"
                     )
 
+                    val startChar = length
                     val spanStyle = when {
                         isHidden -> SpanStyle(
                             color = Color.Transparent,
-                            background = themeColors.textSecondary.copy(alpha = 0.24f)
+                            background = themeColors.textSecondary.copy(alpha = 0.18f)
                         )
                         isActive -> SpanStyle(
-                            color = themeColors.textPrimary,
-                            background = themeColors.accent.copy(
-                                alpha = if (settings.cursorStyle == ReadingCursorStyle.GLOW) 0.34f else 0.22f
-                            ),
+                            color = themeColors.accent,
                             fontWeight = FontWeight.Bold
                         )
                         isMissed -> SpanStyle(
-                            color = themeColors.textPrimary,
-                            background = Color(0xFFE05263).copy(alpha = 0.26f)
+                            color = Color(0xFFE56B78)
                         )
                         ayahDimmed -> SpanStyle(
                             color = themeColors.textPrimary.copy(alpha = 0.28f)
@@ -1113,10 +1404,15 @@ private fun ContinuousMushafAyahBlock(
 
                     withStyle(spanStyle) {
                         if (settings.tajweedColours && !isHidden && !ayahDimmed) {
-                            append(TajweedHighlighter.applyTajweed(token.originalText, true))
+                            append(tajweedCache[token.globalIndex] ?: AnnotatedString(token.originalText))
                         } else {
                             append(token.originalText)
                         }
+                    }
+                    val endChar = length
+                    if (endChar > startChar) {
+                        if (isActive) activeRange = startChar until endChar
+                        if (isMissed && !isHidden) missedRanges.add(startChar until endChar)
                     }
 
                     pop()
@@ -1131,11 +1427,17 @@ private fun ContinuousMushafAyahBlock(
                 append(" ")
             }
         }
+        Triple(text, activeRange, missedRanges.toList())
     }
+    val annotated = wordRangesResult.first
+    val activeWordRange = wordRangesResult.second
+    val missedWordRanges = wordRangesResult.third
 
     val rosetteSizeSp = (effectiveArabicSize * 1.28f).sp
     val inlineContent = remember(ayahs, effectiveArabicSize, themeColors, activeAyahKey, settings.spotlightMode) {
         ayahs.associate { ayah ->
+            val ayahKey = "${ayah.surahNumber}:${ayah.numberInSurah}"
+            val isMarked = ayahKey in bookmarkedKeys || ayahKey in notedKeys
             val ayahDimmed = settings.spotlightMode && activeAyahKey != null &&
                 activeAyahKey != (ayah.surahNumber to ayah.numberInSurah)
             "ayah_${ayah.surahNumber}_${ayah.numberInSurah}" to InlineTextContent(
@@ -1147,7 +1449,7 @@ private fun ContinuousMushafAyahBlock(
             ) {
                 AyahRosetteCanvas(
                     number = ayah.numberInSurah,
-                    color = themeColors.accent,
+                    color = if (isMarked) Color(0xFFD4AF37) else themeColors.accent,
                     textColor = themeColors.textPrimary,
                     dimmed = ayahDimmed
                 )
@@ -1157,17 +1459,111 @@ private fun ContinuousMushafAyahBlock(
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     val useCentered = settings.lineLockedMode || pageNumber <= 2 || pageNumber >= 585
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    val targetActiveBox = remember(layoutResult, activeWordRange, annotated.length) {
+        val res = layoutResult ?: return@remember null
+        val range = activeWordRange ?: return@remember null
+        val padX = with(density) { 5.dp.toPx() }
+        val padY = with(density) { 2.5.dp.toPx() }
+        val safeStart = range.first.coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+        val safeEnd = range.last.coerceIn(safeStart, (annotated.length - 1).coerceAtLeast(safeStart))
+        val line = res.getLineForOffset(safeStart)
+        val lineEnd = res.getLineForOffset(safeEnd)
+        val effectiveLast = if (line == lineEnd) safeEnd else (res.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(safeStart)
+        val bStart = res.getBoundingBox(safeStart)
+        val bEnd = res.getBoundingBox(effectiveLast)
+        val l = minOf(bStart.left, bEnd.left) - padX
+        val r = maxOf(bStart.right, bEnd.right) + padX
+        val t = res.getLineTop(line) + padY
+        val b = res.getLineBottom(line) - padY
+        if (r > l && b > t) listOf(l, t, r, b) else null
+    }
+
+    LaunchedEffect(targetActiveBox) {
+        if (targetActiveBox != null) {
+            onActiveLineCenterY((targetActiveBox[1] + targetActiveBox[3]) / 2f)
+        }
+    }
+
+    val glideSpec = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
+    val animLeft by animateFloatAsState(targetValue = targetActiveBox?.get(0) ?: 0f, animationSpec = glideSpec, label = "boxL")
+    val animTop by animateFloatAsState(targetValue = targetActiveBox?.get(1) ?: 0f, animationSpec = glideSpec, label = "boxT")
+    val animRight by animateFloatAsState(targetValue = targetActiveBox?.get(2) ?: 0f, animationSpec = glideSpec, label = "boxR")
+    val animBottom by animateFloatAsState(targetValue = targetActiveBox?.get(3) ?: 0f, animationSpec = glideSpec, label = "boxB")
+    val animBoxAlpha by animateFloatAsState(
+        targetValue = if (targetActiveBox != null) 1f else 0f,
+        animationSpec = tween(160),
+        label = "boxA"
+    )
 
     Text(
         text = annotated,
         inlineContent = inlineContent,
         fontSize = effectiveArabicSize.sp,
-        lineHeight = (effectiveArabicSize * settings.lineSpacingMultiplier).sp,
+        lineHeight = (effectiveArabicSize * effectiveLineSpacing).sp,
         fontFamily = uthmanicFont,
         textAlign = if (useCentered) TextAlign.Center else TextAlign.Justify,
         onTextLayout = { layoutResult = it },
         modifier = Modifier
             .fillMaxWidth()
+            .drawBehind {
+                val res = layoutResult ?: return@drawBehind
+                val padX = 5.dp.toPx()
+                val padY = 2.5.dp.toPx()
+                val radius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+
+                fun drawRangeSegments(range: IntRange, onSegment: (Float, Float, Float, Float) -> Unit) {
+                    val safeStart = range.first.coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
+                    val safeEnd = range.last.coerceIn(safeStart, (annotated.length - 1).coerceAtLeast(safeStart))
+                    val startLine = res.getLineForOffset(safeStart)
+                    val endLine = res.getLineForOffset(safeEnd)
+                    for (line in startLine..endLine) {
+                        val lineFirst = if (line == startLine) safeStart else res.getLineStart(line)
+                        val lineLast = if (line == endLine) safeEnd else (res.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(lineFirst)
+                        val bStart = res.getBoundingBox(lineFirst)
+                        val bEnd = res.getBoundingBox(lineLast)
+                        val left = minOf(bStart.left, bEnd.left) - padX
+                        val right = maxOf(bStart.right, bEnd.right) + padX
+                        val top = res.getLineTop(line) + padY
+                        val bottom = res.getLineBottom(line) - padY
+                        if (right > left && bottom > top) {
+                            onSegment(left, top, right, bottom)
+                        }
+                    }
+                }
+
+                if (animBoxAlpha > 0.02f && animRight > animLeft && animBottom > animTop) {
+                    val fillAlpha = (if (settings.cursorStyle == ReadingCursorStyle.GLOW) 0.20f else 0.13f) * animBoxAlpha
+                    val strokeAlpha = 0.50f * animBoxAlpha
+                    drawRoundRect(
+                        color = themeColors.accent.copy(alpha = fillAlpha),
+                        topLeft = Offset(animLeft, animTop),
+                        size = Size(animRight - animLeft, animBottom - animTop),
+                        cornerRadius = radius
+                    )
+                    drawRoundRect(
+                        color = themeColors.accent.copy(alpha = strokeAlpha),
+                        topLeft = Offset(animLeft, animTop),
+                        size = Size(animRight - animLeft, animBottom - animTop),
+                        cornerRadius = radius,
+                        style = Stroke(width = 1.15.dp.toPx())
+                    )
+                }
+
+                missedWordRanges.forEach { range ->
+                    drawRangeSegments(range) { l, _, r, b ->
+                        val y = b - 1.dp.toPx()
+                        drawLine(
+                            color = Color(0xFFE05263).copy(alpha = 0.85f),
+                            start = Offset(l + 2.dp.toPx(), y),
+                            end = Offset(r - 2.dp.toPx(), y),
+                            strokeWidth = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
+                        )
+                    }
+                }
+            }
             .pointerInput(annotated) {
                 detectTapGestures(
                     onTap = { pos ->
@@ -1308,6 +1704,7 @@ private fun DisplayAndRecitationSheet(
     themeColors: ThemeColors,
     strings: AppStrings,
     onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit,
+    onResetDefaults: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1492,13 +1889,27 @@ private fun DisplayAndRecitationSheet(
                 }
             }
 
+            SettingSwitchRow(
+                title = strings.fitMushaf15Lines,
+                subtitle = strings.fitMushaf15LinesDesc,
+                checked = settings.fitMushaf15Lines,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(fitMushaf15Lines = c) } }
+            )
+            SettingSwitchRow(
+                title = strings.pinchToZoom,
+                subtitle = strings.pinchToZoomDesc,
+                checked = settings.pinchToZoomEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(pinchToZoomEnabled = c) } }
+            )
             SettingSliderRow(
                 label = strings.arabicSize,
                 valueText = "${settings.arabicSizeSp.roundToInt()}",
                 value = settings.arabicSizeSp,
-                range = 18f..42f,
+                range = 14f..42f,
                 themeColors = themeColors,
-                onValueChange = { v -> onUpdateSettings { it.copy(arabicSizeSp = v) } }
+                onValueChange = { v -> onUpdateSettings { it.copy(fitMushaf15Lines = false, arabicSizeSp = v) } }
             )
             SettingSliderRow(
                 label = strings.meaningSize,
@@ -1562,12 +1973,28 @@ private fun DisplayAndRecitationSheet(
                 }
             }
 
+            // 1. Voice Tracking & AI
+            SettingsSectionHeader(title = strings.settingsSectionTracking, themeColors = themeColors)
             SettingSwitchRow(
                 title = strings.followMyRecitation,
                 subtitle = strings.followMyRecitationDesc,
                 checked = settings.followRecitation,
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(followRecitation = c) } }
+            )
+            SettingSwitchRow(
+                title = strings.fastResponseLabel,
+                subtitle = strings.fastResponseDesc,
+                checked = settings.fastResponseMode,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(fastResponseMode = c) } }
+            )
+            SettingSwitchRow(
+                title = strings.noiseSuppressionLabel,
+                subtitle = strings.noiseSuppressionDesc,
+                checked = settings.noiseSuppressionEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(noiseSuppressionEnabled = c) } }
             )
             SettingSwitchRow(
                 title = strings.lockSurahNoJump,
@@ -1577,12 +2004,25 @@ private fun DisplayAndRecitationSheet(
                 onCheckedChange = { c -> onUpdateSettings { it.copy(lockSurahNoJump = c) } }
             )
             SettingSwitchRow(
-                title = strings.errorAlertLabel,
-                subtitle = strings.errorAlertDesc,
-                checked = settings.errorAlertEnabled,
+                title = strings.autoLockSurahLabel,
+                subtitle = strings.autoLockSurahDesc,
+                checked = settings.autoLockSurahEnabled,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(errorAlertEnabled = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(autoLockSurahEnabled = c) } }
             )
+            SettingSliderRow(
+                label = strings.sensitivity,
+                valueText = "${(settings.trackingSensitivity * 100).roundToInt()}%",
+                value = settings.trackingSensitivity,
+                range = 0.45f..0.88f,
+                themeColors = themeColors,
+                onValueChange = { v -> onUpdateSettings { it.copy(trackingSensitivity = v) } }
+            )
+
+            HorizontalDivider(color = themeColors.border)
+
+            // 2. Hifz & Tajweed
+            SettingsSectionHeader(title = strings.settingsSectionHifz, themeColors = themeColors)
             SettingSwitchRow(
                 title = strings.hifzHideMode,
                 subtitle = strings.hifzHideModeDesc,
@@ -1591,25 +2031,18 @@ private fun DisplayAndRecitationSheet(
                 onCheckedChange = { c -> onUpdateSettings { it.copy(hifzHideMode = c) } }
             )
             SettingSwitchRow(
-                title = strings.spotlightMode,
-                subtitle = strings.spotlightModeDesc,
-                checked = settings.spotlightMode,
+                title = strings.strictHifzLabel,
+                subtitle = strings.strictHifzDesc,
+                checked = settings.strictHifzMode,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(spotlightMode = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(strictHifzMode = c) } }
             )
             SettingSwitchRow(
-                title = strings.lineLockedMode,
-                subtitle = strings.lineLockedModeDesc,
-                checked = settings.lineLockedMode,
+                title = strings.errorAlertLabel,
+                subtitle = strings.errorAlertDesc,
+                checked = settings.errorAlertEnabled,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(lineLockedMode = c) } }
-            )
-            SettingSwitchRow(
-                title = strings.autoScroll,
-                subtitle = null,
-                checked = settings.autoScrollEnabled,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(autoScrollEnabled = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(errorAlertEnabled = c) } }
             )
             SettingSwitchRow(
                 title = strings.showMistakes,
@@ -1626,6 +2059,10 @@ private fun DisplayAndRecitationSheet(
                 onCheckedChange = { c -> onUpdateSettings { it.copy(tajweedColours = c) } }
             )
 
+            HorizontalDivider(color = themeColors.border)
+
+            // 3. Screen & Layout
+            SettingsSectionHeader(title = strings.settingsSectionDisplayScreen, themeColors = themeColors)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1665,7 +2102,27 @@ private fun DisplayAndRecitationSheet(
                     }
                 }
             }
-
+            SettingSwitchRow(
+                title = strings.spotlightMode,
+                subtitle = strings.spotlightModeDesc,
+                checked = settings.spotlightMode,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(spotlightMode = c) } }
+            )
+            SettingSwitchRow(
+                title = strings.lineLockedMode,
+                subtitle = strings.lineLockedModeDesc,
+                checked = settings.lineLockedMode,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(lineLockedMode = c) } }
+            )
+            SettingSwitchRow(
+                title = strings.arabicPageHeadings,
+                subtitle = strings.arabicPageHeadingsDesc,
+                checked = settings.arabicPageHeadings,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(arabicPageHeadings = c) } }
+            )
             SettingSwitchRow(
                 title = strings.hideControls,
                 subtitle = strings.hideControlsDesc,
@@ -1680,21 +2137,17 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(keepScreenOn = c) } }
             )
-            SettingSwitchRow(
-                title = strings.arabicPageHeadings,
-                subtitle = strings.arabicPageHeadingsDesc,
-                checked = settings.arabicPageHeadings,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(arabicPageHeadings = c) } }
-            )
 
-            SettingSliderRow(
-                label = strings.sensitivity,
-                valueText = "${(settings.trackingSensitivity * 100).roundToInt()}%",
-                value = settings.trackingSensitivity,
-                range = 0.45f..0.88f,
+            HorizontalDivider(color = themeColors.border)
+
+            // 4. Audio & Scrolling
+            SettingsSectionHeader(title = strings.settingsSectionAudioScroll, themeColors = themeColors)
+            SettingSwitchRow(
+                title = strings.autoScroll,
+                subtitle = null,
+                checked = settings.autoScrollEnabled,
                 themeColors = themeColors,
-                onValueChange = { v -> onUpdateSettings { it.copy(trackingSensitivity = v) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(autoScrollEnabled = c) } }
             )
             SettingSliderRow(
                 label = strings.scrollSpeed,
@@ -1719,6 +2172,29 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(audioLoop = c) } }
             )
+            SettingSwitchRow(
+                title = strings.wifiOnlyDownload,
+                subtitle = null,
+                checked = settings.downloadWifiOnly,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(downloadWifiOnly = c) } }
+            )
+            HorizontalDivider(color = themeColors.border)
+            OutlinedButton(
+                onClick = {
+                    onResetDefaults()
+                    onClose()
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = strings.resetToDefaults,
+                    color = themeColors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(24.dp))
     }
@@ -2201,5 +2677,27 @@ private fun SearchQuranSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    title: String,
+    themeColors: ThemeColors
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = themeColors.accent.copy(alpha = 0.12f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = title,
+            color = themeColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = QuraniFonts.uiArabic(context),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
     }
 }
