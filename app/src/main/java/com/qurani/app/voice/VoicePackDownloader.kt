@@ -104,7 +104,7 @@ val AVAILABLE_VOICE_PACKS: List<VoicePackSpec> = listOf(
                 localFileName = "tokens.txt"
             ),
             VoicePackFileSpec(
-                url = "https://huggingface.co/TheGreatQuran/QuranKarim-SpeechToText-onnxModel/resolve/main/fastconformer-quran-ar-quantized.onnx",
+                url = "https://huggingface.co/TheGreatQuran/QuranKarim-SpeechToText-onnxModel/resolve/main/qurankarim-fastconformer-mixed.onnx",
                 localFileName = "model.onnx"
             )
         )
@@ -139,7 +139,7 @@ val AVAILABLE_VOICE_PACKS: List<VoicePackSpec> = listOf(
         id = "wav2vec2_aligner",
         nameAr = "حزمة المحاذاة الصوتية (Wav2Vec2 CTC INT8)",
         nameEn = "Phonetic Aligner Pack (Wav2Vec2 INT8)",
-        sizeMb = 95,
+        sizeMb = 340,
         engineType = VoiceEngineType.ONNX_WAV2VEC2,
         isBuiltIn = false,
         summaryAr = "محاذاة صوتية على مستوى الحروف عبر Wav2Vec2 XLSR-53 (ONNX Runtime).",
@@ -303,22 +303,49 @@ class VoicePackDownloader(private val context: Context) {
 
                     var conn: HttpURLConnection? = null
                     try {
-                        conn = (URL(fileSpec.url).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 20_000
-                            readTimeout = 35_000
-                            instanceFollowRedirects = true
-                            if (existingBytes > 0L) {
-                                setRequestProperty("Range", "bytes=$existingBytes-")
+                        var currentUrl = fileSpec.url
+                        var hops = 0
+                        var code = 0
+                        var activeRangeBytes = existingBytes
+                        while (true) {
+                            conn?.disconnect()
+                            conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 20_000
+                                readTimeout = 45_000
+                                instanceFollowRedirects = false
+                                setRequestProperty("User-Agent", "Qurani-Android/4.7.6")
+                                if (activeRangeBytes > 0L) {
+                                    setRequestProperty("Range", "bytes=$activeRangeBytes-")
+                                }
                             }
+                            conn.connect()
+                            code = conn.responseCode
+                            if (code in listOf(301, 302, 303, 307, 308)) {
+                                val location = conn.getHeaderField("Location")
+                                    ?: throw IllegalStateException("HTTP $code (${fileSpec.localFileName}): missing Location")
+                                currentUrl = URL(URL(currentUrl), location).toString()
+                                hops++
+                                if (hops > 6) {
+                                    throw IllegalStateException("Too many redirects (${fileSpec.localFileName})")
+                                }
+                                continue
+                            }
+                            if (code == 416 && activeRangeBytes > 0L) {
+                                // Range not satisfiable -> restart this file cleanly from 0
+                                partFile.delete()
+                                activeRangeBytes = 0L
+                                currentUrl = fileSpec.url
+                                hops = 0
+                                continue
+                            }
+                            break
                         }
-                        conn.connect()
-                        val code = conn.responseCode
-                        val isResumed = (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L)
+                        val isResumed = (code == HttpURLConnection.HTTP_PARTIAL && activeRangeBytes > 0L)
                         if (code !in 200..299 && code != HttpURLConnection.HTTP_PARTIAL) {
-                            throw IllegalStateException("HTTP $code")
+                            throw IllegalStateException("HTTP $code (${fileSpec.localFileName})")
                         }
 
-                        val resumeOffset = if (isResumed) existingBytes else 0L
+                        val resumeOffset = if (isResumed) activeRangeBytes else 0L
                         val contentLen = conn.contentLengthLong
                         val totalFileBytes = when {
                             contentLen > 0L -> resumeOffset + contentLen
