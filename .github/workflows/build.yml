@@ -192,6 +192,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           rm -f *.zip
+          git checkout HEAD -- .github/workflows/ 2>/dev/null || true
+          rm -rf app/libs/*.aar app/src/main/assets/asr-quran app/src/main/assets/audio app/src/main/assets/fonts app/src/main/assets/quran release_outputs
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: extract project archive and remove root zip [skip ci]"
