@@ -120,6 +120,7 @@ import com.qurani.app.data.local.AyahNoteEntity
 import com.qurani.app.data.local.AyahShareHelper
 import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.TajweedHighlighter
+import com.qurani.app.data.local.UthmaniTextSanitizer
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.model.HifzRangeSession
@@ -1598,7 +1599,14 @@ private fun MushafPageContent(
                                 horizontalArrangement = Arrangement.Start,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                ayah.words.forEach { token ->
+                                ayah.words.forEachIndexed { wIdx, token ->
+                                    val nextWordRaw = ayah.words.getOrNull(wIdx + 1)?.originalText
+                                    val displayTokenText = UthmaniTextSanitizer.sanitizeToken(
+                                        tokenText = token.originalText,
+                                        nextTokenText = nextWordRaw,
+                                        fixMarks = settings.uthmaniMarksFix,
+                                        isUthmanicHafsFont = settings.fontStyle == MushafFontStyle.UTHMANIC_HAFS
+                                    )
                                     val isActive = token.globalIndex == activeWordGlobalIndex
                                     val isMissed = token.globalIndex in missedWordIndices
                                     val isHidden = settings.hifzHideMode && token.globalIndex !in revealedHifzIndices
@@ -1620,7 +1628,7 @@ private fun MushafPageContent(
                                             .padding(horizontal = 5.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = TajweedHighlighter.applyTajweed(token.originalText, settings.tajweedColours),
+                                            text = TajweedHighlighter.applyTajweed(displayTokenText, settings.tajweedColours),
                                             color = if (isHidden) Color.Transparent else themeColors.textPrimary,
                                             fontSize = effectiveArabicSize.sp,
                                             fontFamily = uthmanicFont,
@@ -1720,12 +1728,36 @@ private fun ContinuousMushafAyahBlock(
     val ayahLookup = remember(ayahs) {
         ayahs.associateBy { "${it.surahNumber}:${it.numberInSurah}" }
     }
-    val tajweedCache = remember(ayahs, settings.tajweedColours) {
+    val useCentered = settings.lineLockedMode || pageNumber <= 2 || pageNumber >= 585
+    val usePureTextAyahMarker = settings.justifyMushafLines && !useCentered
+    val isUthmanicHafsFont = settings.fontStyle == MushafFontStyle.UTHMANIC_HAFS
+
+    val sanitizedMap = remember(ayahs, settings.uthmaniMarksFix, isUthmanicHafsFont) {
+        buildMap {
+            ayahs.forEach { ayah ->
+                ayah.words.forEachIndexed { idx, tok ->
+                    val nextRaw = ayah.words.getOrNull(idx + 1)?.originalText
+                    put(
+                        tok.globalIndex,
+                        UthmaniTextSanitizer.sanitizeToken(
+                            tokenText = tok.originalText,
+                            nextTokenText = nextRaw,
+                            fixMarks = settings.uthmaniMarksFix,
+                            isUthmanicHafsFont = isUthmanicHafsFont
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    val tajweedCache = remember(ayahs, sanitizedMap, settings.tajweedColours) {
         if (!settings.tajweedColours) emptyMap()
         else buildMap {
             ayahs.forEach { ayah ->
                 ayah.words.forEach { tok ->
-                    put(tok.globalIndex, TajweedHighlighter.applyTajweed(tok.originalText, true))
+                    val clean = sanitizedMap[tok.globalIndex] ?: tok.originalText
+                    put(tok.globalIndex, TajweedHighlighter.applyTajweed(clean, true))
                 }
             }
         }
@@ -1733,6 +1765,7 @@ private fun ContinuousMushafAyahBlock(
 
     val wordRangesResult = remember(
         ayahs,
+        sanitizedMap,
         activeWordGlobalIndex,
         activeAyahKey,
         missedWordIndices,
@@ -1741,6 +1774,10 @@ private fun ContinuousMushafAyahBlock(
         settings.hifzHideMode,
         settings.spotlightMode,
         settings.cursorStyle,
+        usePureTextAyahMarker,
+        effectiveArabicSize,
+        bookmarkedKeys,
+        notedKeys,
         themeColors
     ) {
         var activeRange: IntRange? = null
@@ -1770,8 +1807,7 @@ private fun ContinuousMushafAyahBlock(
                             background = themeColors.textSecondary.copy(alpha = 0.18f)
                         )
                         isActive -> SpanStyle(
-                            color = themeColors.accent,
-                            fontWeight = FontWeight.Bold
+                            color = themeColors.accent
                         )
                         isMissed -> SpanStyle(
                             color = Color(0xFFE56B78)
@@ -1782,11 +1818,12 @@ private fun ContinuousMushafAyahBlock(
                         else -> SpanStyle(color = themeColors.textPrimary)
                     }
 
+                    val displayWord = sanitizedMap[token.globalIndex] ?: token.originalText
                     withStyle(spanStyle) {
                         if (settings.tajweedColours && !isHidden && !ayahDimmed) {
-                            append(tajweedCache[token.globalIndex] ?: AnnotatedString(token.originalText))
+                            append(tajweedCache[token.globalIndex] ?: AnnotatedString(displayWord))
                         } else {
-                            append(token.originalText)
+                            append(displayWord)
                         }
                     }
                     val endChar = length
@@ -1799,10 +1836,27 @@ private fun ContinuousMushafAyahBlock(
                     append(" ")
                 }
 
-                appendInlineContent(
-                    id = "ayah_${ayah.surahNumber}_${ayah.numberInSurah}",
-                    alternateText = " ﴿${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}﴾ "
-                )
+                if (usePureTextAyahMarker) {
+                    val isMarked = ayahTag in bookmarkedKeys || ayahTag in notedKeys
+                    val markerColor = when {
+                        ayahDimmed -> themeColors.textPrimary.copy(alpha = 0.25f)
+                        isMarked -> Color(0xFFD4AF37)
+                        else -> themeColors.accent
+                    }
+                    withStyle(
+                        SpanStyle(
+                            color = markerColor,
+                            fontSize = (effectiveArabicSize * 0.84f).sp
+                        )
+                    ) {
+                        append("﴿${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}﴾")
+                    }
+                } else {
+                    appendInlineContent(
+                        id = "ayah_${ayah.surahNumber}_${ayah.numberInSurah}",
+                        alternateText = " ﴿${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}﴾ "
+                    )
+                }
                 pop()
                 append(" ")
             }
@@ -1838,7 +1892,6 @@ private fun ContinuousMushafAyahBlock(
     }
 
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val useCentered = settings.lineLockedMode || pageNumber <= 2 || pageNumber >= 585
     val density = androidx.compose.ui.platform.LocalDensity.current
 
     val targetActiveBox = remember(layoutResult, activeWordRange, annotated.length) {
@@ -2367,6 +2420,34 @@ private fun DisplayAndRecitationSheet(
                         title = strings.tashkeelFixLabel,
                         description = strings.tashkeelFixDesc,
                         impact = if (isAr) "يحسّن تموضع الحركات وعلامات الوقف في الخط العثماني وأميري قرآن بدون أي تأثير على الأداء." else "Improves diacritic mark positioning in Uthmanic and Amiri fonts with zero performance cost."
+                    )
+                }
+            )
+            SettingSwitchRow(
+                title = strings.uthmaniMarksFixLabel,
+                subtitle = strings.uthmaniMarksFixDesc,
+                checked = settings.uthmaniMarksFix,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(uthmaniMarksFix = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.uthmaniMarksFixLabel,
+                        description = strings.uthmaniMarksFixDesc,
+                        impact = if (isAr) "يزيل ميم الإقلاب الزائدة عن غير موضع الباء ويمنع ظهور الدائرة المنقوطة (◌) بعد الكلمات." else "Ensures Iqlab Meem only renders before Baa and removes unsupported dotted circles (◌)."
+                    )
+                }
+            )
+            SettingSwitchRow(
+                title = strings.justifyMushafLinesLabel,
+                subtitle = strings.justifyMushafLinesDesc,
+                checked = settings.justifyMushafLines,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(justifyMushafLines = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = strings.justifyMushafLinesLabel,
+                        description = strings.justifyMushafLinesDesc,
+                        impact = if (isAr) "يستخدم فواصل آيات نصية متوافقة مع الضبط الكامل فتملأ الأسطر عرض الصفحة من اليمين إلى اليسار." else "Uses native text ayah markers so Android Justify fills every line evenly edge-to-edge."
                     )
                 }
             )

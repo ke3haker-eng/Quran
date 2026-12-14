@@ -65,6 +65,8 @@ class SettingsDataStore(private val context: Context) {
         val ACTIVE_VOICE_PACK_ID = stringPreferencesKey("active_voice_pack_id")
         val MADD_DURATION_HINTS = booleanPreferencesKey("madd_duration_hints")
         val TASHKEEL_FEATURE_FIX = booleanPreferencesKey("tashkeel_feature_fix")
+        val UTHMANI_MARKS_FIX = booleanPreferencesKey("uthmani_marks_fix")
+        val JUSTIFY_MUSHAF_LINES = booleanPreferencesKey("justify_mushaf_lines")
         val STAY_IN_AYAH_CONTEXT = booleanPreferencesKey("stay_in_ayah_context")
         val KHATMAH_DAILY_PAGES = intPreferencesKey("khatmah_daily_pages")
         val KHATMAH_START_MILLIS = longPreferencesKey("khatmah_start_millis")
@@ -119,6 +121,8 @@ class SettingsDataStore(private val context: Context) {
             activeVoicePackId = prefs[Keys.ACTIVE_VOICE_PACK_ID] ?: "builtin",
             maddDurationHintsEnabled = prefs[Keys.MADD_DURATION_HINTS] ?: true,
             tashkeelFeatureFix = prefs[Keys.TASHKEEL_FEATURE_FIX] ?: true,
+            uthmaniMarksFix = prefs[Keys.UTHMANI_MARKS_FIX] ?: true,
+            justifyMushafLines = prefs[Keys.JUSTIFY_MUSHAF_LINES] ?: true,
             stayInAyahContext = prefs[Keys.STAY_IN_AYAH_CONTEXT] ?: true,
             khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
             khatmahStartMillis = prefs[Keys.KHATMAH_START_MILLIS] ?: 0L,
@@ -180,6 +184,8 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.ACTIVE_VOICE_PACK_ID] = next.activeVoicePackId
             prefs[Keys.MADD_DURATION_HINTS] = next.maddDurationHintsEnabled
             prefs[Keys.TASHKEEL_FEATURE_FIX] = next.tashkeelFeatureFix
+            prefs[Keys.UTHMANI_MARKS_FIX] = next.uthmaniMarksFix
+            prefs[Keys.JUSTIFY_MUSHAF_LINES] = next.justifyMushafLines
             prefs[Keys.STAY_IN_AYAH_CONTEXT] = next.stayInAyahContext
             prefs[Keys.KHATMAH_DAILY_PAGES] = next.khatmahDailyPages
             prefs[Keys.KHATMAH_START_MILLIS] = next.khatmahStartMillis

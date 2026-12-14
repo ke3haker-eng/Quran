@@ -1,6 +1,7 @@
 package com.qurani.app
 
 import com.qurani.app.data.local.ArabicNormalizer
+import com.qurani.app.data.local.UthmaniTextSanitizer
 import com.qurani.app.data.local.WordMatcher
 import com.qurani.app.data.model.WordToken
 import org.junit.Assert.assertEquals
@@ -218,5 +219,28 @@ class ArabicNormalizerAndMatcherTest {
             stayInAyahContext = false
         )
         assertEquals(5, jumpSimilarRes.matchedIndex)
+    }
+
+    @Test
+    fun uthmaniTextSanitizerFixesIqlabAndDottedCircle() {
+        // Stray small low meem on non-Iqlab tanween before Waw/Faa must be stripped
+        val strayWaw = UthmaniTextSanitizer.sanitizeToken("نَعْجَةٌۭ", "وَلِىَ", fixMarks = true, isUthmanicHafsFont = true)
+        assertEquals("نَعْجَةٌ", strayWaw)
+
+        val strayFaa = UthmaniTextSanitizer.sanitizeToken("وَاحِدَةٌۭ", "فَقَالَ", fixMarks = true, isUthmanicHafsFont = true)
+        assertEquals("وَاحِدَةٌ", strayFaa)
+
+        // True Iqlab before Baa (next word or same word) must be preserved
+        val trueNextBaa = UthmaniTextSanitizer.sanitizeToken("سَمِيعٌۢ", "بَصِيرٌ", fixMarks = true, isUthmanicHafsFont = true)
+        assertEquals("سَمِيعٌۢ", trueNextBaa)
+
+        val trueSameWordBaa = UthmaniTextSanitizer.sanitizeToken("أَنۢبِئْهُم", "بِأَسْمَآئِهِمْ", fixMarks = true, isUthmanicHafsFont = true)
+        assertEquals("أَنۢبِئْهُم", trueSameWordBaa)
+
+        // Dotted-circle trigger U+06DF removed for UthmanicHafs1 Ver18, preserved for AmiriQuran
+        val zeroFixed = UthmaniTextSanitizer.sanitizeToken("وَدُّوا۟", "لَوْ", fixMarks = true, isUthmanicHafsFont = true)
+        assertEquals("وَدُّوا", zeroFixed)
+        val zeroAmiri = UthmaniTextSanitizer.sanitizeToken("وَدُّوا۟", "لَوْ", fixMarks = true, isUthmanicHafsFont = false)
+        assertEquals("وَدُّوا۟", zeroAmiri)
     }
 }

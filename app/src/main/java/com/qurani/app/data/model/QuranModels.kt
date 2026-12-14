@@ -125,6 +125,8 @@ data class RecitationSettings(
     val activeVoicePackId: String = "builtin",
     val maddDurationHintsEnabled: Boolean = true,
     val tashkeelFeatureFix: Boolean = true,
+    val uthmaniMarksFix: Boolean = true,
+    val justifyMushafLines: Boolean = true,
     val stayInAyahContext: Boolean = true,
     val khatmahDailyPages: Int = 4,
     val khatmahStartMillis: Long = 0L,
