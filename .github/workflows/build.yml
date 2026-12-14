@@ -133,11 +133,11 @@ jobs:
               -o app/src/main/assets/asr-quran/model.int8.onnx
           fi
           if [ ! -f "app/src/main/assets/asr-quran/tokens.txt" ]; then
-            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/tokens.txt" \
+            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/tokens.txt" \
               -o app/src/main/assets/asr-quran/tokens.txt
           fi
           if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
-            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/spelling.json" \
+            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/spelling.json" \
               -o app/src/main/assets/asr-quran/spelling.json || true
           fi
 
@@ -171,10 +171,12 @@ jobs:
           ls -lh release_outputs
 
       - name: Upload Build Artifacts
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Qurani-v${{ env.VERSION_NAME }}
           path: release_outputs/*
+          retention-days: 3
 
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
