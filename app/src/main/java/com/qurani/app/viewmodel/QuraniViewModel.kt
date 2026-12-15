@@ -16,6 +16,9 @@ import com.qurani.app.data.local.SettingsDataStore
 import com.qurani.app.data.local.WordMatcher
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.Ayah
+import com.qurani.app.data.local.FontPackManager
+import com.qurani.app.data.local.QcfFontPackState
+import com.qurani.app.data.model.HifzMistakeRecord
 import com.qurani.app.data.model.HifzRangeSession
 import com.qurani.app.data.model.MistakeAlert
 import com.qurani.app.data.model.MushafFontStyle
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +62,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val audioPlayer = OfflineAudioPlayer(application)
     private val audioDownloader = SurahAudioDownloader(application)
     private val voicePackDownloader = VoicePackDownloader(application)
+    private val fontPackManager = FontPackManager(application)
     private val matcher = WordMatcher(lookaheadWindow = 8)
 
     val settings: StateFlow<RecitationSettings> = settingsStore.settingsFlow
@@ -92,6 +97,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     val voicePackStates: StateFlow<Map<String, VoicePackProgress>> = voicePackDownloader.packStates
     val voicePackInstalledTick: StateFlow<Int> = voicePackDownloader.installedTick
     val voicePackDownloadError: StateFlow<String?> = voicePackDownloader.lastError
+    val qcfFontPackState: StateFlow<QcfFontPackState> = fontPackManager.state
 
     private val _surahs = MutableStateFlow<List<Surah>>(emptyList())
     val surahs: StateFlow<List<Surah>> = _surahs.asStateFlow()
@@ -153,6 +159,17 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private var sessionStartWordIndex: Int = 0
 
     init {
+        viewModelScope.launch {
+            var prevHifzHide: Boolean? = null
+            settings.map { it.hifzHideMode }.distinctUntilChanged().collect { hideMode ->
+                if (prevHifzHide != null && prevHifzHide != hideMode) {
+                    _revealedHifzIndices.value = emptySet()
+                    _hintFirstLetter.value = null
+                    maxReachedHifzIndex = _activeWordGlobalIndex.value
+                }
+                prevHifzHide = hideMode
+            }
+        }
         viewModelScope.launch {
             repository.loadIfNeeded()
             _surahs.value = repository.getSurahs()
@@ -304,7 +321,25 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         _hifzRangeSession.value?.let { rng ->
                             if (!rng.completed) {
-                                _hifzRangeSession.value = rng.copy(mistakesCount = rng.mistakesCount + 1)
+                                val rec = HifzMistakeRecord(
+                                    surahNumber = result.mistakeAlert.surahNumber,
+                                    ayahNumber = result.mistakeAlert.ayahNumber,
+                                    expectedWord = result.mistakeAlert.expectedWord,
+                                    spokenWord = result.mistakeAlert.spokenWord,
+                                    reasonAr = "إبدال كلمة أو خطأ في النطق / التشكيل",
+                                    reasonEn = "Word mismatch or pronunciation / Tashkeel error"
+                                )
+                                val dup = rng.mistakes.any {
+                                    it.ayahNumber == rec.ayahNumber &&
+                                        it.expectedWord == rec.expectedWord &&
+                                        it.spokenWord == rec.spokenWord
+                                }
+                                if (!dup) {
+                                    _hifzRangeSession.value = rng.copy(
+                                        mistakesCount = rng.mistakesCount + 1,
+                                        mistakes = rng.mistakes + rec
+                                    )
+                                }
                             }
                         }
                     }
@@ -324,14 +359,30 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 _hifzRangeSession.value?.let { rng ->
-                    if (!rng.completed && result.matchedIndex >= rng.endGlobalWordIndex) {
+                    if (!rng.completed) {
+                        val newRecords = if (result.missedIndices.isNotEmpty()) {
+                            result.missedIndices.mapNotNull { mIdx ->
+                                tokens.getOrNull(mIdx)?.let { tok ->
+                                    HifzMistakeRecord(
+                                        surahNumber = tok.surahNumber,
+                                        ayahNumber = tok.ayahNumber,
+                                        expectedWord = tok.originalText,
+                                        spokenWord = "—",
+                                        reasonAr = "تجاوز أو نسيان كلمة أثناء التسميع",
+                                        reasonEn = "Skipped or forgotten word during recitation"
+                                    )
+                                }
+                            }
+                        } else emptyList()
+                        val completedNow = result.matchedIndex >= rng.endGlobalWordIndex
                         _hifzRangeSession.value = rng.copy(
-                            completed = true,
-                            mistakesCount = rng.mistakesCount + result.missedIndices.size
+                            completed = completedNow,
+                            mistakesCount = rng.mistakesCount + result.missedIndices.size,
+                            mistakes = rng.mistakes + newRecords
                         )
-                        stopRecitation()
-                    } else if (!rng.completed && result.missedIndices.isNotEmpty()) {
-                        _hifzRangeSession.value = rng.copy(mistakesCount = rng.mistakesCount + result.missedIndices.size)
+                        if (completedNow) {
+                            stopRecitation()
+                        }
                     }
                 }
                 if (result.missedIndices.isNotEmpty() && cfg.showMistakes) {
@@ -506,9 +557,6 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         )
         updateSettings {
             it.copy(
-                hifzHideMode = maskWords,
-                lockSurahNoJump = true,
-                errorAlertEnabled = true,
                 lastSurah = surahNumber,
                 lastAyah = startAyahObj.numberInSurah,
                 lastPage = startAyahObj.page
@@ -820,6 +868,25 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     fun setReadingMode(mode: ReadingMode) = updateSettings { it.copy(readingMode = mode) }
     fun setCursorStyle(style: ReadingCursorStyle) = updateSettings { it.copy(cursorStyle = style) }
     fun setFontStyle(style: MushafFontStyle) = updateSettings { it.copy(fontStyle = style) }
+
+    fun toggleHifzHideMode() {
+        val next = !settings.value.hifzHideMode
+        _revealedHifzIndices.value = emptySet()
+        _hintFirstLetter.value = null
+        maxReachedHifzIndex = _activeWordGlobalIndex.value
+        updateSettings { it.copy(hifzHideMode = next) }
+    }
+
+    fun downloadQcfFontPack(wifiRequiredMsg: String) {
+        fontPackManager.downloadAllPages(
+            wifiOnly = settings.value.downloadWifiOnly,
+            wifiRequiredMsg = wifiRequiredMsg
+        )
+    }
+
+    fun pauseQcfFontPackDownload() = fontPackManager.pauseOrCancelDownload()
+
+    fun deleteQcfFontPack() = fontPackManager.deletePack()
 
     fun setDailyReminder(enabled: Boolean) {
         DailyReminderWorker.setEnabled(getApplication(), enabled)

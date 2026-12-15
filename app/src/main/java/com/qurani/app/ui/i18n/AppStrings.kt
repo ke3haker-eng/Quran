@@ -236,7 +236,20 @@ data class AppStrings(
     val copiedToastMsg: String,
     val fallbackBuiltinBtn: String,
     val stayInAyahContextLabel: String,
-    val stayInAyahContextDesc: String
+    val stayInAyahContextDesc: String,
+    val fontMadani15Qpc: String,
+    val fontMadaniQcfV2: String,
+    val qcfPackTitle: String,
+    val qcfPackDesc: String,
+    val qcfPackDownloadBtn: String,
+    val qcfPackReady: String,
+    val qcfPackDownloading: String,
+    val hifzEyeToggleDesc: String,
+    val hifzMistakesReportTitle: String,
+    val hifzNoMistakesMsg: String,
+    val hifzExpectedLabel: String,
+    val hifzSpokenLabel: String,
+    val hifzReasonLabel: String
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
@@ -474,7 +487,20 @@ fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
         copiedToastMsg = "تم نسخ تفاصيل الخطأ",
         fallbackBuiltinBtn = "الرجوع للمحرك المدمج",
         stayInAyahContextLabel = "تثبيت التتبع في سياق الآية الحالية",
-        stayInAyahContextDesc = "يمنع القفز إلى كلمات أو آيات مشابهة في الصفحة، ويلتزم بالتدرج داخل الآية سواءً في القراءة أو التسميع"
+        stayInAyahContextDesc = "يمنع القفز إلى كلمات أو آيات مشابهة في الصفحة، ويلتزم بالتدرج داخل الآية سواءً في القراءة أو التسميع",
+        fontMadani15Qpc = "المدني ١٥ سطراً (QPC)",
+        fontMadaniQcfV2 = "المصحف المدني (QCF V2)",
+        qcfPackTitle = "حزمة خطوط المصحف المدني (QCF V2)",
+        qcfPackDesc = "خطوط مخصصة لكل صفحة (~65 MB) لعرض رسم المصحف بدقة عالية أوفلاين بعد التحميل مع دعم التكبير والتصغير",
+        qcfPackDownloadBtn = "تحميل حزمة الخطوط (604 صفحة)",
+        qcfPackReady = "حزمة QCF V2 جاهزة أوفلاين (604/604)",
+        qcfPackDownloading = "جارٍ تحميل صفحات الخط:",
+        hifzEyeToggleDesc = "تبديل وضع التسميع الغيبي فوراً",
+        hifzMistakesReportTitle = "تقرير الأخطاء وأسبابها",
+        hifzNoMistakesMsg = "تلاوة متقنة! لم تُسجَّل أي أخطاء في هذا المقطع.",
+        hifzExpectedLabel = "الصواب",
+        hifzSpokenLabel = "المسموع",
+        hifzReasonLabel = "السبب"
     )
 
     AppLanguage.EN -> AppStrings(
@@ -711,6 +737,19 @@ fun stringsFor(lang: AppLanguage): AppStrings = when (lang) {
         copiedToastMsg = "Error details copied",
         fallbackBuiltinBtn = "Switch to Built-in",
         stayInAyahContextLabel = "Stay in Current Ayah Context",
-        stayInAyahContextDesc = "Prevents jumping to similar words or earlier/later ayahs on the page in both Reading and Hifz modes"
+        stayInAyahContextDesc = "Prevents jumping to similar words or earlier/later ayahs on the page in both Reading and Hifz modes",
+        fontMadani15Qpc = "Madani 15-Line (QPC)",
+        fontMadaniQcfV2 = "Madani Mushaf (QCF V2)",
+        qcfPackTitle = "Madani QCF V2 Font Pack",
+        qcfPackDesc = "Per-page Mushaf fonts (~65 MB) cached offline with full pinch-to-zoom support",
+        qcfPackDownloadBtn = "Download Font Pack (604 pages)",
+        qcfPackReady = "QCF V2 pack ready offline (604/604)",
+        qcfPackDownloading = "Downloading font pages:",
+        hifzEyeToggleDesc = "Toggle Hifz hide mode instantly",
+        hifzMistakesReportTitle = "Mistakes & Causes Report",
+        hifzNoMistakesMsg = "Flawless recitation! Zero mistakes recorded in this range.",
+        hifzExpectedLabel = "Expected",
+        hifzSpokenLabel = "Heard",
+        hifzReasonLabel = "Reason"
     )
 }

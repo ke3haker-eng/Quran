@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
             val voicePackStates by vm.voicePackStates.collectAsState()
             val voicePackInstalledTick by vm.voicePackInstalledTick.collectAsState()
             val voicePackDownloadError by vm.voicePackDownloadError.collectAsState()
+            val qcfFontPackState by vm.qcfFontPackState.collectAsState()
             val voiceEngineDiagnostics by vm.voiceEngineDiagnostics.collectAsState()
             val voiceEngineErrorDetail by vm.voiceEngineErrorDetail.collectAsState()
             val searchResults by vm.searchResults.collectAsState()
@@ -267,6 +268,11 @@ class MainActivity : ComponentActivity() {
                                     onActivateVoicePack = vm::activateVoicePack,
                                     onClearVoicePackError = vm::clearVoicePackError,
                                     onTestVoicePack = vm::testVoicePack,
+                                    qcfFontPackState = qcfFontPackState,
+                                    onDownloadQcfFontPack = { vm.downloadQcfFontPack(strings.wifiRequiredError) },
+                                    onPauseQcfFontPackDownload = vm::pauseQcfFontPackDownload,
+                                    onDeleteQcfFontPack = vm::deleteQcfFontPack,
+                                    onToggleHifzHideMode = vm::toggleHifzHideMode,
                                     pendingScrollToSurah = pendingScrollToSurah,
                                     onClearPendingScrollToSurah = vm::clearPendingScrollToSurah,
                                     isVoiceSearchMode = isVoiceSearchMode,

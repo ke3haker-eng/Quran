@@ -111,17 +111,17 @@ val AVAILABLE_VOICE_PACKS: List<VoicePackSpec> = listOf(
     ),
     VoicePackSpec(
         id = "fastconformer",
-        nameAr = "حزمة FastConformer CTC (Saboorhsn INT8)",
-        nameEn = "FastConformer CTC Pack (INT8)",
-        sizeMb = 167,
+        nameAr = "حزمة FastConformer CTC (Saboorhsn FP16)",
+        nameEn = "FastConformer CTC Pack (FP16)",
+        sizeMb = 219,
         engineType = VoiceEngineType.ONNX_FASTCONFORMER,
         isBuiltIn = false,
         summaryAr = "نموذج FastConformer CTC مدرّب على EveryAyah عبر مكتبة ONNX Runtime.",
         summaryEn = "FastConformer CTC trained on EveryAyah running via ONNX Runtime.",
         effectivenessAr = "يلتقط الحروف مع علامات التشكيل والتجويد بدقة قوية ويعمل عبر مكتبة ONNX Runtime المدمجة داخل التطبيق.",
         effectivenessEn = "Captures letters with Tajweed diacritics using the integrated ONNX Runtime library.",
-        drawbacksAr = "حجم كبير (~167 MB) واستهلاك ذاكرة أعلى (~350 MB RAM) مع زمن تحليل أطول قليلاً على الهواتف الضعيفة.",
-        drawbacksEn = "Larger ~167 MB download, ~350 MB RAM usage, and slightly higher latency on older CPUs.",
+        drawbacksAr = "حجم كبير (~219 MB) واستهلاك ذاكرة أعلى (~380 MB RAM) مع زمن تحليل أطول قليلاً على الهواتف الضعيفة.",
+        drawbacksEn = "Larger ~219 MB download, ~380 MB RAM usage, and slightly higher latency on older CPUs.",
         ramNoteAr = "مرتفع (~350 MB RAM)",
         ramNoteEn = "Higher (~350 MB RAM)",
         files = listOf(
@@ -130,7 +130,7 @@ val AVAILABLE_VOICE_PACKS: List<VoicePackSpec> = listOf(
                 localFileName = "tokens.txt"
             ),
             VoicePackFileSpec(
-                url = "https://huggingface.co/Saboorhsn/quran-stt-onnx/resolve/main/onnx/model_int8.onnx",
+                url = "https://huggingface.co/Saboorhsn/quran-stt-onnx/resolve/main/onnx/model_fp16.onnx",
                 localFileName = "model.onnx"
             )
         )
@@ -195,7 +195,8 @@ class VoicePackDownloader(private val context: Context) {
         if (!dir.exists()) return false
         return spec.files.all { fileSpec ->
             val f = File(dir, fileSpec.localFileName)
-            f.exists() && f.length() > 1024L
+            val minBytes = if (fileSpec.localFileName.endsWith(".onnx")) 100_000L else 32L
+            f.exists() && f.length() > minBytes
         }
     }
 
@@ -296,7 +297,8 @@ class VoicePackDownloader(private val context: Context) {
                 for (fileSpec in spec.files) {
                     if (!isActive || pauseRequested[packId] == true) break
                     val targetFile = File(packDir, fileSpec.localFileName)
-                    if (targetFile.exists() && targetFile.length() > 128L) continue
+                    val minReadyBytes = if (fileSpec.localFileName.endsWith(".onnx")) 100_000L else 32L
+                    if (targetFile.exists() && targetFile.length() > minReadyBytes) continue
 
                     val partFile = File(packDir, "${fileSpec.localFileName}.part")
                     val existingBytes = if (partFile.exists()) partFile.length() else 0L
@@ -399,7 +401,10 @@ class VoicePackDownloader(private val context: Context) {
                         }
 
                         if (targetFile.exists()) targetFile.delete()
-                        partFile.renameTo(targetFile)
+                        if (!partFile.renameTo(targetFile)) {
+                            partFile.copyTo(targetFile, overwrite = true)
+                            partFile.delete()
+                        }
                     } finally {
                         runCatching { conn?.disconnect() }
                     }
@@ -421,6 +426,10 @@ class VoicePackDownloader(private val context: Context) {
                         notificationId = notifId,
                         title = packTitle,
                         subtitle = if (isArabic) "اكتمل التحميل وأصبح جاهزاً للتفعيل" else "Download complete and ready to activate"
+                    )
+                } else {
+                    throw IllegalStateException(
+                        if (isArabic) "تعذر التحقق من ملفات الحزمة بعد التحميل" else "Pack verification failed after download"
                     )
                 }
             } catch (_: CancellationException) {

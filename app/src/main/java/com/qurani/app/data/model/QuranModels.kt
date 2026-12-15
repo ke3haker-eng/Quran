@@ -18,7 +18,7 @@ enum class RecitationPace {
 }
 
 enum class ReadingCursorStyle { GLOW, GLASS }
-enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN }
+enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN, MADANI_15_QPC, MADANI_QCF_V2 }
 enum class HifzMaskStyle { DOTTED_LINE, SOFT_PILL, FAINT_HINT }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
 
@@ -31,6 +31,15 @@ data class MistakeAlert(
     val isHifzMasked: Boolean = false
 )
 
+data class HifzMistakeRecord(
+    val surahNumber: Int,
+    val ayahNumber: Int,
+    val expectedWord: String,
+    val spokenWord: String,
+    val reasonAr: String,
+    val reasonEn: String
+)
+
 data class HifzRangeSession(
     val surahNumber: Int,
     val surahNameAr: String,
@@ -41,7 +50,8 @@ data class HifzRangeSession(
     val endGlobalWordIndex: Int,
     val totalWords: Int,
     val completed: Boolean = false,
-    val mistakesCount: Int = 0
+    val mistakesCount: Int = 0,
+    val mistakes: List<HifzMistakeRecord> = emptyList()
 )
 
 data class WordToken(
