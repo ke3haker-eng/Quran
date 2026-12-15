@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.qurani.app.data.model.AppLanguage
+import com.qurani.app.data.model.HifzMaskStyle
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
 import com.qurani.app.data.model.ReadingCursorStyle
@@ -68,6 +69,10 @@ class SettingsDataStore(private val context: Context) {
         val UTHMANI_MARKS_FIX = booleanPreferencesKey("uthmani_marks_fix")
         val JUSTIFY_MUSHAF_LINES = booleanPreferencesKey("justify_mushaf_lines")
         val STAY_IN_AYAH_CONTEXT = booleanPreferencesKey("stay_in_ayah_context")
+        val PRIORITIZE_FORWARD = booleanPreferencesKey("prioritize_forward_progress")
+        val HIFZ_MASK_STYLE = stringPreferencesKey("hifz_mask_style")
+        val FLOATING_MIC_FULLSCREEN = booleanPreferencesKey("floating_mic_fullscreen")
+        val FLOATING_MIC_DRAGGABLE = booleanPreferencesKey("floating_mic_draggable")
         val KHATMAH_DAILY_PAGES = intPreferencesKey("khatmah_daily_pages")
         val KHATMAH_START_MILLIS = longPreferencesKey("khatmah_start_millis")
         val HIGHLIGHT_COLOR = longPreferencesKey("highlight_color")
@@ -124,6 +129,10 @@ class SettingsDataStore(private val context: Context) {
             uthmaniMarksFix = prefs[Keys.UTHMANI_MARKS_FIX] ?: true,
             justifyMushafLines = prefs[Keys.JUSTIFY_MUSHAF_LINES] ?: true,
             stayInAyahContext = prefs[Keys.STAY_IN_AYAH_CONTEXT] ?: true,
+            prioritizeForwardProgress = prefs[Keys.PRIORITIZE_FORWARD] ?: true,
+            hifzMaskStyle = prefs[Keys.HIFZ_MASK_STYLE]?.let { runCatching { HifzMaskStyle.valueOf(it) }.getOrNull() } ?: HifzMaskStyle.DOTTED_LINE,
+            floatingMicInFullscreen = prefs[Keys.FLOATING_MIC_FULLSCREEN] ?: true,
+            floatingMicDraggable = prefs[Keys.FLOATING_MIC_DRAGGABLE] ?: true,
             khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
             khatmahStartMillis = prefs[Keys.KHATMAH_START_MILLIS] ?: 0L,
             highlightColorArgb = prefs[Keys.HIGHLIGHT_COLOR] ?: 0xFF3E7BFA,
@@ -187,6 +196,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.UTHMANI_MARKS_FIX] = next.uthmaniMarksFix
             prefs[Keys.JUSTIFY_MUSHAF_LINES] = next.justifyMushafLines
             prefs[Keys.STAY_IN_AYAH_CONTEXT] = next.stayInAyahContext
+            prefs[Keys.PRIORITIZE_FORWARD] = next.prioritizeForwardProgress
+            prefs[Keys.HIFZ_MASK_STYLE] = next.hifzMaskStyle.name
+            prefs[Keys.FLOATING_MIC_FULLSCREEN] = next.floatingMicInFullscreen
+            prefs[Keys.FLOATING_MIC_DRAGGABLE] = next.floatingMicDraggable
             prefs[Keys.KHATMAH_DAILY_PAGES] = next.khatmahDailyPages
             prefs[Keys.KHATMAH_START_MILLIS] = next.khatmahStartMillis
             prefs[Keys.HIGHLIGHT_COLOR] = next.highlightColorArgb

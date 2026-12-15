@@ -28,6 +28,7 @@ class WordMatcher(
     private var bigramIndex: HashMap<String, MutableList<Int>> = HashMap()
     private var pendingCrossSurahTarget: Int = -1
     private var pendingCrossSurahHits: Int = 0
+    private var lastCrossSurahJumpMs: Long = 0L
 
     private fun ensureBigramIndex(tokens: List<WordToken>) {
         if (indexedTokenCount == tokens.size && bigramIndex.isNotEmpty()) return
@@ -44,6 +45,51 @@ class WordMatcher(
     }
 
     private val ikhfaLetters = setOf('ت', 'ث', 'ج', 'د', 'ذ', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ف', 'ق', 'ك')
+
+    private val muqattaatVariants: Map<String, List<List<String>>> = mapOf(
+        "الم" to listOf(listOf("الف", "لام", "ميم"), listOf("الم")),
+        "المص" to listOf(listOf("الف", "لام", "ميم", "صاد"), listOf("المص")),
+        "الر" to listOf(listOf("الف", "لام", "را"), listOf("الف", "لام", "راء"), listOf("الر")),
+        "المر" to listOf(listOf("الف", "لام", "ميم", "را"), listOf("الف", "لام", "ميم", "راء"), listOf("المر")),
+        "كهيعص" to listOf(listOf("كاف", "ها", "يا", "عين", "صاد"), listOf("كاف", "هاء", "ياء", "عين", "صاد"), listOf("كهيعص")),
+        "طه" to listOf(listOf("طا", "ها"), listOf("طاء", "هاء"), listOf("طه")),
+        "طسم" to listOf(listOf("طا", "سين", "ميم"), listOf("طاء", "سين", "ميم"), listOf("طسم")),
+        "طس" to listOf(listOf("طا", "سين"), listOf("طاء", "سين"), listOf("طس")),
+        "يس" to listOf(listOf("يا", "سين"), listOf("ياء", "سين"), listOf("ياسين"), listOf("يس")),
+        "ص" to listOf(listOf("صاد"), listOf("ص")),
+        "ق" to listOf(listOf("قاف"), listOf("ق")),
+        "ن" to listOf(listOf("نون"), listOf("ن")),
+        "حم" to listOf(listOf("حا", "ميم"), listOf("حاء", "ميم"), listOf("حاميم"), listOf("حم")),
+        "عسق" to listOf(listOf("عين", "سين", "قاف"), listOf("عسق"))
+    )
+
+    private fun matchesMuqattaat(spokenWindow: List<String>, targetNormalized: String): Boolean {
+        val variants = muqattaatVariants[targetNormalized] ?: return false
+        if (spokenWindow.isEmpty()) return false
+        for (seq in variants) {
+            if (seq.size == 1) {
+                val expected = seq[0]
+                if (spokenWindow.any { it == expected || (expected.length >= 2 && similarity(it, expected) >= 0.75f) }) {
+                    return true
+                }
+            } else if (spokenWindow.size >= seq.size) {
+                for (start in 0..(spokenWindow.size - seq.size)) {
+                    var allOk = true
+                    for (j in seq.indices) {
+                        val sw = spokenWindow[start + j]
+                        val exp = seq[j]
+                        if (sw != exp && similarity(sw, exp) < 0.72f) {
+                            allOk = false
+                            break
+                        }
+                    }
+                    if (allOk) return true
+                }
+            }
+        }
+        return false
+    }
+
     private val idghamLetters = setOf('ي', 'ر', 'م', 'ل', 'و', 'ن')
 
     fun matchStreaming(
@@ -56,7 +102,8 @@ class WordMatcher(
         strictHifzMode: Boolean = false,
         maxReachedHifzIndex: Int = -1,
         verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
-        stayInAyahContext: Boolean = false
+        stayInAyahContext: Boolean = false,
+        prioritizeForwardProgress: Boolean = true
     ): MatchResult {
         if (tokens.isEmpty() || spokenRaw.isBlank()) {
             return MatchResult(currentIndex, null, null, emptySet())
@@ -75,6 +122,7 @@ class WordMatcher(
 
         val safeCurrent = currentIndex.coerceIn(0, tokens.lastIndex)
         val currentSurah = tokens[safeCurrent].surahNumber
+        val currentAyah = tokens[safeCurrent].ayahNumber
         val effectiveLookahead = when {
             strictHifzMode -> 1
             stayInAyahContext -> 2
@@ -91,8 +139,9 @@ class WordMatcher(
             if (!lockSurahNoJump || nextTok.surahNumber == currentSurah) {
                 for (startS in forwardSpoken.indices) {
                     val sw = forwardSpoken[startS]
-                    if (sw.length < 2 && nextTok.normalizedText.length >= 2) continue
-                    if (isWordMatch(sw, nextTok.normalizedText, effectiveThreshold, verificationLevel)) {
+                    val isMuqMatch = matchesMuqattaat(forwardSpoken, nextTok.normalizedText)
+                    if (!isMuqMatch && sw.length < 2 && nextTok.normalizedText.length >= 2) continue
+                    if (isMuqMatch || isWordMatch(sw, nextTok.normalizedText, effectiveThreshold, verificationLevel)) {
                         var cursor = safeCurrent + 1
                         for (sIdx in (startS + 1) until forwardSpoken.size) {
                             val nextPos = cursor + 1
@@ -143,8 +192,9 @@ class WordMatcher(
                 if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
                 val target = tok.normalizedText
                 if (target.isEmpty()) continue
-                if (spokenWord.length < 2 && target.length >= 2) continue
-                if (spokenWord == target || (i > safeCurrent && isWordMatch(spokenWord, target, effectiveThreshold, verificationLevel))) {
+                val isMuqNear = matchesMuqattaat(forwardSpoken, target)
+                if (!isMuqNear && spokenWord.length < 2 && target.length >= 2) continue
+                if (isMuqNear || spokenWord == target || (i > safeCurrent && isWordMatch(spokenWord, target, effectiveThreshold, verificationLevel))) {
                     pendingCrossSurahHits = 0
                     val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
                     return MatchResult(
@@ -198,40 +248,92 @@ class WordMatcher(
 
 
 
-        // 1c. In strict Hifz mode, allow returning backward to an already-recited word/ayah (<= maxReachedHifzIndex)
+        // 1c-catchup. If the reciter previously stepped back and is now catching up toward maxReachedHifzIndex, let them jump forward cleanly
+        if (strictHifzMode && maxReachedHifzIndex > safeCurrent + 1 && spokenWords.size >= 2) {
+            val catchCap = min(tokens.lastIndex, maxReachedHifzIndex + 1)
+            val tail2 = spokenWords.takeLast(2)
+            for (idx in (safeCurrent + 2)..catchCap) {
+                val tok1 = tokens[idx - 1]
+                val tok2 = tokens[idx]
+                if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
+                if (isWordMatch(tail2[0], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
+                    isWordMatch(tail2[1], tok2.normalizedText, effectiveThreshold, verificationLevel)
+                ) {
+                    return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
+                }
+            }
+        }
+
+        // 1c. Backward return in strict Hifz mode: when prioritizeForwardProgress is enabled, require 3 consecutive words
+        // (or 2 words within last 8 tokens of same ayah) and never jump back on a single word.
         if (strictHifzMode && safeCurrent > 0) {
             val backCap = if (maxReachedHifzIndex >= 0) min(safeCurrent - 1, maxReachedHifzIndex) else safeCurrent - 1
-            val backStart = max(0, backCap - 35)
+            val lookbackSpan = if (prioritizeForwardProgress) 12 else 35
+            val backStart = max(0, backCap - lookbackSpan)
             if (backStart <= backCap) {
-                if (spokenWords.size >= 2) {
-                    val tail2 = spokenWords.takeLast(2)
-                    for (idx in backCap downTo backStart + 1) {
-                        val tok1 = tokens[idx - 1]
-                        val tok2 = tokens[idx]
-                        if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
-                        if (isWordMatch(tail2[0], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
-                            isWordMatch(tail2[1], tok2.normalizedText, effectiveThreshold, verificationLevel)
-                        ) {
-                            return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
+                if (prioritizeForwardProgress) {
+                    if (spokenWords.size >= 3) {
+                        val tail3 = spokenWords.takeLast(3)
+                        for (idx in backCap downTo backStart + 2) {
+                            val tok0 = tokens[idx - 2]
+                            val tok1 = tokens[idx - 1]
+                            val tok2 = tokens[idx]
+                            if (lockSurahNoJump && (tok0.surahNumber != currentSurah || tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
+                            if (isWordMatch(tail3[0], tok0.normalizedText, effectiveThreshold, verificationLevel) &&
+                                isWordMatch(tail3[1], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
+                                isWordMatch(tail3[2], tok2.normalizedText, effectiveThreshold, verificationLevel)
+                            ) {
+                                return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
+                            }
                         }
                     }
-                }
-                val latest = spokenWords.last()
-                if (latest.length >= 4) {
-                    var uniqueBackIdx = -1
-                    var hits = 0
-                    for (idx in backCap downTo backStart) {
-                        val tok = tokens[idx]
-                        if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
-                        if (isWordMatch(latest, tok.normalizedText, effectiveThreshold, verificationLevel)) {
-                            uniqueBackIdx = idx
-                            hits++
-                            if (hits > 1) break
+                    if (spokenWords.size >= 2) {
+                        val tail2 = spokenWords.takeLast(2)
+                        val sameAyahStart = max(backStart + 1, safeCurrent - 8)
+                        for (idx in backCap downTo sameAyahStart) {
+                            val tok1 = tokens[idx - 1]
+                            val tok2 = tokens[idx]
+                            if (tok1.surahNumber != currentSurah || tok1.ayahNumber != currentAyah ||
+                                tok2.surahNumber != currentSurah || tok2.ayahNumber != currentAyah
+                            ) continue
+                            if (isWordMatch(tail2[0], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
+                                isWordMatch(tail2[1], tok2.normalizedText, effectiveThreshold, verificationLevel)
+                            ) {
+                                return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
+                            }
                         }
                     }
-                    if (hits == 1 && uniqueBackIdx != -1) {
-                        val tok = tokens[uniqueBackIdx]
-                        return MatchResult(uniqueBackIdx, tok.pageNumber, tok.ayahNumber, emptySet())
+                } else {
+                    if (spokenWords.size >= 2) {
+                        val tail2 = spokenWords.takeLast(2)
+                        for (idx in backCap downTo backStart + 1) {
+                            val tok1 = tokens[idx - 1]
+                            val tok2 = tokens[idx]
+                            if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
+                            if (isWordMatch(tail2[0], tok1.normalizedText, effectiveThreshold, verificationLevel) &&
+                                isWordMatch(tail2[1], tok2.normalizedText, effectiveThreshold, verificationLevel)
+                            ) {
+                                return MatchResult(idx, tok2.pageNumber, tok2.ayahNumber, emptySet())
+                            }
+                        }
+                    }
+                    val latest = spokenWords.last()
+                    if (latest.length >= 4) {
+                        var uniqueBackIdx = -1
+                        var hits = 0
+                        for (idx in backCap downTo backStart) {
+                            val tok = tokens[idx]
+                            if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
+                            if (isWordMatch(latest, tok.normalizedText, effectiveThreshold, verificationLevel)) {
+                                uniqueBackIdx = idx
+                                hits++
+                                if (hits > 1) break
+                            }
+                        }
+                        if (hits == 1 && uniqueBackIdx != -1) {
+                            val tok = tokens[uniqueBackIdx]
+                            return MatchResult(uniqueBackIdx, tok.pageNumber, tok.ayahNumber, emptySet())
+                        }
                     }
                 }
             }
@@ -322,10 +424,14 @@ class WordMatcher(
             if (bestEndIndex != -1 && bestEndIndex != safeCurrent) {
                 val tok = tokens[bestEndIndex]
                 val isSameSurah = tok.surahNumber == currentSurah
-                val confirmedCrossSurah = isSameSurah || bestScore >= 4 || (bestScore >= 3 && candidates.size <= 3) ||
-                    (pendingCrossSurahTarget == tok.surahNumber && pendingCrossSurahHits >= 1)
+                val nowMs = System.currentTimeMillis()
+                val cooldownOk = (nowMs - lastCrossSurahJumpMs) >= 2000L
+                val confirmedCrossSurah = isSameSurah || (cooldownOk && (bestScore >= 4 ||
+                    (bestScore >= 3 && candidates.size <= 2 && bestCharLen >= 12) ||
+                    (pendingCrossSurahTarget == tok.surahNumber && pendingCrossSurahHits >= 2)))
 
                 if (confirmedCrossSurah) {
+                    if (!isSameSurah) lastCrossSurahJumpMs = nowMs
                     pendingCrossSurahHits = 0
                     pendingCrossSurahTarget = -1
                     return MatchResult(

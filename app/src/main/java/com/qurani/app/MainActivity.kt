@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -106,6 +108,10 @@ class MainActivity : ComponentActivity() {
             val hifzRangeSession by vm.hifzRangeSession.collectAsState()
             val isAutoLockedSurah by vm.isAutoLockedSurah.collectAsState()
             val hintFirstLetter by vm.hintFirstLetter.collectAsState()
+            val pendingScrollToSurah by vm.pendingScrollToSurah.collectAsState()
+            val isVoiceSearchMode by vm.isVoiceSearchMode.collectAsState()
+            val voiceSearchQuery by vm.voiceSearchQuery.collectAsState()
+            val voiceSearchResults by vm.voiceSearchResults.collectAsState()
             val bookmarks by vm.bookmarks.collectAsState()
             val ayahNotes by vm.ayahNotes.collectAsState()
 
@@ -157,7 +163,22 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
 
-            MaterialTheme {
+            val dynamicColorScheme = if (themeColors.isDark) {
+                darkColorScheme(
+                    primary = themeColors.accent,
+                    secondary = themeColors.accent,
+                    surface = themeColors.surface,
+                    background = themeColors.background
+                )
+            } else {
+                lightColorScheme(
+                    primary = themeColors.accent,
+                    secondary = themeColors.accent,
+                    surface = themeColors.surface,
+                    background = themeColors.background
+                )
+            }
+            MaterialTheme(colorScheme = dynamicColorScheme) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                     if (showSplash) {
                         SplashScreen(strings = strings, onFinished = {
@@ -245,6 +266,17 @@ class MainActivity : ComponentActivity() {
                                     onDeleteVoicePack = vm::deleteVoicePack,
                                     onActivateVoicePack = vm::activateVoicePack,
                                     onClearVoicePackError = vm::clearVoicePackError,
+                                    onTestVoicePack = vm::testVoicePack,
+                                    pendingScrollToSurah = pendingScrollToSurah,
+                                    onClearPendingScrollToSurah = vm::clearPendingScrollToSurah,
+                                    isVoiceSearchMode = isVoiceSearchMode,
+                                    voiceSearchQuery = voiceSearchQuery,
+                                    voiceSearchResults = voiceSearchResults,
+                                    onStartVoiceSearch = {
+                                        if (hasMicPermission) vm.startVoiceSearch() else showMicPrompt = true
+                                    },
+                                    onStopVoiceSearch = vm::stopVoiceSearchAndResolve,
+                                    onDismissVoiceSearch = vm::dismissVoiceSearchResults,
                                     settings = settings,
                                     themeColors = themeColors,
                                     strings = strings,
@@ -316,7 +348,7 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     Modifier
                                         .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 16.dp, vertical = 22.dp)
+                                        .padding(horizontal = 24.dp, vertical = 14.dp)
                                         .fillMaxWidth()
                                 }
                             ) {
@@ -358,7 +390,7 @@ private fun FloatingBottomBar(
 ) {
     val context = LocalContext.current
     val barBg = if (isDark) Color(0xE622252E) else Color(0xEB2F333D)
-    val itemVertPad = if (isCompact) 4.dp else 8.dp
+    val itemVertPad = if (isCompact) 3.dp else 5.dp
 
     Surface(
         shape = RoundedCornerShape(34.dp),
@@ -370,7 +402,7 @@ private fun FloatingBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isCompact) 6.dp else 8.dp, vertical = if (isCompact) 3.dp else 6.dp),
+                .padding(horizontal = if (isCompact) 6.dp else 8.dp, vertical = if (isCompact) 2.dp else 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -394,12 +426,12 @@ private fun FloatingBottomBar(
                         painter = painterResource(iconRes),
                         contentDescription = label,
                         tint = if (selected) Color.White else Color(0xFFB5BAC6),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = label,
                         color = if (selected) Color.White else Color(0xFFB5BAC6),
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = QuraniFonts.uiArabic(context)
                     )
                 }
@@ -412,7 +444,7 @@ private fun FloatingBottomBar(
                     .clip(RoundedCornerShape(26.dp))
                     .background(if (profileSelected) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .clickable { onSelectTab(3) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = itemVertPad),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -420,13 +452,13 @@ private fun FloatingBottomBar(
                     painter = painterResource(R.drawable.app_icon_512),
                     contentDescription = strings.tabProfile,
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
                 )
                 Text(
                     text = strings.tabProfile,
                     color = if (profileSelected) Color.White else Color(0xFFB5BAC6),
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontFamily = QuraniFonts.uiArabic(context)
                 )
             }

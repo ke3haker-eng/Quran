@@ -19,6 +19,7 @@ enum class RecitationPace {
 
 enum class ReadingCursorStyle { GLOW, GLASS }
 enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN }
+enum class HifzMaskStyle { DOTTED_LINE, SOFT_PILL, FAINT_HINT }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
 
 data class MistakeAlert(
@@ -128,6 +129,10 @@ data class RecitationSettings(
     val uthmaniMarksFix: Boolean = true,
     val justifyMushafLines: Boolean = true,
     val stayInAyahContext: Boolean = true,
+    val prioritizeForwardProgress: Boolean = true,
+    val hifzMaskStyle: HifzMaskStyle = HifzMaskStyle.DOTTED_LINE,
+    val floatingMicInFullscreen: Boolean = true,
+    val floatingMicDraggable: Boolean = true,
     val khatmahDailyPages: Int = 4,
     val khatmahStartMillis: Long = 0L,
     val highlightColorArgb: Long = 0xFF3E7BFA,

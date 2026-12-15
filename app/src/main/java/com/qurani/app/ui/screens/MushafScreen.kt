@@ -1,9 +1,21 @@
 package com.qurani.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -77,6 +89,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -88,6 +101,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -122,6 +136,7 @@ import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.TajweedHighlighter
 import com.qurani.app.data.local.UthmaniTextSanitizer
 import com.qurani.app.data.model.AppLanguage
+import com.qurani.app.data.model.HifzMaskStyle
 import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.model.HifzRangeSession
 import com.qurani.app.data.model.MistakeAlert
@@ -179,6 +194,15 @@ fun MushafScreen(
     onDeleteVoicePack: (String) -> Unit = {},
     onActivateVoicePack: (String) -> Unit = {},
     onClearVoicePackError: () -> Unit = {},
+    onTestVoicePack: (String) -> Unit = {},
+    pendingScrollToSurah: Int? = null,
+    onClearPendingScrollToSurah: () -> Unit = {},
+    isVoiceSearchMode: Boolean = false,
+    voiceSearchQuery: String = "",
+    voiceSearchResults: List<Ayah> = emptyList(),
+    onStartVoiceSearch: () -> Unit = {},
+    onStopVoiceSearch: () -> Unit = {},
+    onDismissVoiceSearch: () -> Unit = {},
     settings: RecitationSettings,
     themeColors: ThemeColors,
     strings: AppStrings,
@@ -249,19 +273,25 @@ fun MushafScreen(
             (currentPageNumber - 1).coerceIn(0, spreadCount - 1)
         }
         if (pagerState.currentPage != targetIdx) {
-            pagerState.animateScrollToPage(
-                page = targetIdx,
-                animationSpec = tween(durationMillis = (500 / settings.scrollSpeed).toInt().coerceIn(200, 850))
-            )
+            if (kotlin.math.abs(pagerState.currentPage - targetIdx) > 3) {
+                pagerState.scrollToPage(targetIdx)
+            } else {
+                pagerState.animateScrollToPage(
+                    page = targetIdx,
+                    animationSpec = tween(durationMillis = (500 / settings.scrollSpeed).toInt().coerceIn(200, 850))
+                )
+            }
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, pages.size, isWideScreen) {
+    LaunchedEffect(pagerState, pages.size, isWideScreen) {
         if (pages.isEmpty()) return@LaunchedEffect
-        val mappedIdx = if (isWideScreen && pages.size >= 2) pagerState.currentPage * 2 else pagerState.currentPage
-        val pageNum = pages.getOrNull(mappedIdx)?.pageNumber ?: (mappedIdx + 1)
-        if (pageNum != currentPageNumber && !(isWideScreen && currentPageNumber == pageNum + 1)) {
-            onSelectPage(pageNum)
+        snapshotFlow { pagerState.settledPage }.collect { settledIdx ->
+            val mappedIdx = if (isWideScreen && pages.size >= 2) settledIdx * 2 else settledIdx
+            val pageNum = pages.getOrNull(mappedIdx)?.pageNumber ?: (mappedIdx + 1)
+            if (pageNum != currentPageNumber && !(isWideScreen && currentPageNumber == pageNum + 1)) {
+                onSelectPage(pageNum)
+            }
         }
     }
 
@@ -342,6 +372,8 @@ fun MushafScreen(
                                     isLandscape = isLandscape,
                                     isDualSpread = isWideScreen,
                                     onToggleDualSpread = { landscapeTwoPageSpread = it },
+                                    pendingScrollToSurah = pendingScrollToSurah,
+                                    onClearPendingScrollToSurah = onClearPendingScrollToSurah,
                                     onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
                                     onUpdateSettings = onUpdateSettings
                                 )
@@ -376,6 +408,8 @@ fun MushafScreen(
                                     isLandscape = isLandscape,
                                     isDualSpread = isWideScreen,
                                     onToggleDualSpread = { landscapeTwoPageSpread = it },
+                                    pendingScrollToSurah = pendingScrollToSurah,
+                                    onClearPendingScrollToSurah = onClearPendingScrollToSurah,
                                     onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
                                     onUpdateSettings = onUpdateSettings
                                 )
@@ -406,6 +440,8 @@ fun MushafScreen(
                             isLandscape = isLandscape,
                             isDualSpread = isWideScreen,
                             onToggleDualSpread = { landscapeTwoPageSpread = it },
+                            pendingScrollToSurah = pendingScrollToSurah,
+                            onClearPendingScrollToSurah = onClearPendingScrollToSurah,
                             onAyahLongPress = { ayah -> selectedAyahForTafsir = ayah },
                             onUpdateSettings = onUpdateSettings
                         )
@@ -904,6 +940,105 @@ fun MushafScreen(
             }
         }
 
+        // Floating Controls in Fullscreen mode (Hint + Mic/Stop, RTL-safe absoluteOffset dragging)
+        if (!controlsVisible && settings.floatingMicInFullscreen) {
+            val fsDensity = androidx.compose.ui.platform.LocalDensity.current
+            val screenWpx = with(fsDensity) { configuration.screenWidthDp.dp.toPx() }
+            val screenHpx = with(fsDensity) { configuration.screenHeightDp.dp.toPx() }
+            var dragOffsetX by remember { mutableFloatStateOf(0f) }
+            var dragOffsetY by remember { mutableFloatStateOf(0f) }
+            val pulseTransition = rememberInfiniteTransition(label = "fsMicPulse")
+            val pulseScale by pulseTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = if (isListening) 1.10f else 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween<Float>(750),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "fsMicScale"
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .absoluteOffset { IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt()) }
+                    .then(
+                        if (settings.floatingMicDraggable) {
+                            Modifier.pointerInput(screenWpx, screenHpx) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-(screenWpx - 140f), 24f)
+                                    dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-(screenHpx * 0.42f), (screenHpx * 0.42f))
+                                }
+                            }
+                        } else Modifier
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (settings.hifzHideMode) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(themeColors.surfaceElevated.copy(alpha = 0.72f))
+                                .border(1.dp, themeColors.accent.copy(alpha = 0.55f), CircleShape)
+                                .clickable { onHintNextWord() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HintBulbIcon(
+                                tint = themeColors.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (!hintFirstLetter.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = themeColors.accent.copy(alpha = 0.90f)
+                            ) {
+                                Text(
+                                    text = hintFirstLetter,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size((50f * pulseScale).dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isListening) Color(0xFFE05263).copy(alpha = 0.85f)
+                            else themeColors.surfaceElevated.copy(alpha = 0.62f)
+                        )
+                        .border(
+                            1.dp,
+                            if (isListening) Color.White.copy(alpha = 0.65f) else themeColors.accent.copy(alpha = 0.45f),
+                            CircleShape
+                        )
+                        .clickable { onToggleRecite() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(if (isListening) R.drawable.ic_stop else R.drawable.ic_mic),
+                        contentDescription = null,
+                        tint = if (isListening) Color.White else themeColors.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
         // Bottom Floating Recite / Hint / Search / Tune Pill
         AnimatedVisibility(
             visible = controlsVisible,
@@ -916,65 +1051,85 @@ fun MushafScreen(
             } else {
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 98.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
             }
         ) {
             if (isListening) {
+                val pulseTransition = rememberInfiniteTransition(label = "listenPulse")
+                val pulseAlpha by pulseTransition.animateFloat(
+                    initialValue = 0.72f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween<Float>(700),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "listenAlpha"
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(32.dp),
-                        color = themeColors.surfaceElevated.copy(alpha = 0.96f),
-                        shadowElevation = 10.dp,
-                        modifier = Modifier
-                            .border(1.dp, themeColors.accent.copy(alpha = 0.55f), RoundedCornerShape(32.dp))
-                            .clickable { onToggleRecite() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    if (isVoiceSearchMode) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = themeColors.surfaceElevated.copy(alpha = 0.96f),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .border(1.5.dp, themeColors.accent.copy(alpha = 0.75f), RoundedCornerShape(28.dp))
+                                .clickable { onStopVoiceSearch() }
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFE05263)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(themeColors.accent.copy(alpha = pulseAlpha)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (voiceSearchQuery.isNotBlank()) voiceSearchQuery else strings.voiceSearchHoldHint,
+                                    color = themeColors.textPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+                    } else {
+                        // Minimalist pulsing Stop circle (no listening/transcript text)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFE05263).copy(alpha = pulseAlpha),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                .clickable { onToggleRecite() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_stop),
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                            }
-                            Column {
-                                Text(
-                                    text = strings.listening,
-                                    color = themeColors.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = QuraniFonts.uiArabic(context)
-                                )
-                                if (lastHeardText.isNotBlank()) {
-                                    val preview = lastHeardText.split(" ").takeLast(3).joinToString(" ")
-                                    Text(
-                                        text = preview,
-                                        color = themeColors.accent,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontFamily = QuraniFonts.uiArabic(context)
-                                    )
-                                }
                             }
                         }
                     }
 
-                    if (settings.hifzHideMode) {
+                    if (settings.hifzHideMode && !isVoiceSearchMode) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = themeColors.accent,
@@ -998,61 +1153,106 @@ fun MushafScreen(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(32.dp),
+                    shape = RoundedCornerShape(30.dp),
                     color = themeColors.surface.copy(alpha = 0.95f),
                     shadowElevation = 8.dp,
-                    modifier = Modifier.border(1.dp, themeColors.border, RoundedCornerShape(32.dp))
+                    modifier = Modifier.border(1.dp, themeColors.border, RoundedCornerShape(30.dp))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        IconButton(onClick = { showSearchSheet = true }) {
+                        IconButton(
+                            onClick = { showSearchSheet = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_search),
                                 contentDescription = null,
                                 tint = themeColors.textPrimary,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                        IconButton(onClick = { showDisplaySheet = true }) {
+                        IconButton(
+                            onClick = { showDisplaySheet = true },
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_tune),
                                 contentDescription = null,
                                 tint = themeColors.textPrimary,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        // Quick Eye Toggle for Hifz Hide Mode
+                        IconButton(
+                            onClick = {
+                                onUpdateSettings { it.copy(hifzHideMode = !it.hifzHideMode) }
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            HifzEyeIcon(
+                                hidden = settings.hifzHideMode,
+                                tint = if (settings.hifzHideMode) themeColors.accent else themeColors.textPrimary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         if (settings.hifzHideMode) {
-                            TextButton(onClick = onHintNextWord) {
+                            TextButton(
+                                onClick = onHintNextWord,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(
                                     text = strings.hintNextWord,
                                     color = themeColors.accent,
+                                    fontSize = 12.sp,
                                     fontFamily = QuraniFonts.uiArabic(context)
                                 )
                             }
                         }
                         val isEngineError = voiceState is VoiceEngineState.Error
+                        val holdScope = rememberCoroutineScope()
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(RoundedCornerShape(22.dp))
                                 .background(
                                     if (isEngineError) Color(0xFFE05263).copy(alpha = 0.18f)
                                     else themeColors.accent.copy(alpha = 0.14f)
                                 )
-                                .clickable {
-                                    if (isEngineError) showVoiceErrorDialog = true else onToggleRecite()
+                                .pointerInput(isEngineError, voiceState) {
+                                    awaitEachGesture {
+                                        val down = awaitPointerEvent().changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
+                                        down.consume()
+                                        var triggeredHold = false
+                                        val holdJob = holdScope.launch {
+                                            delay(380L)
+                                            if (!isEngineError) {
+                                                triggeredHold = true
+                                                onStartVoiceSearch()
+                                            }
+                                        }
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.none { it.pressed }) break
+                                        }
+                                        holdJob.cancel()
+                                        if (triggeredHold) {
+                                            onStopVoiceSearch()
+                                        } else {
+                                            if (isEngineError) showVoiceErrorDialog = true else onToggleRecite()
+                                        }
+                                    }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_mic),
                                 contentDescription = null,
                                 tint = if (isEngineError) Color(0xFFE05263) else themeColors.accent,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                             Text(
                                 text = when (voiceState) {
@@ -1061,7 +1261,7 @@ fun MushafScreen(
                                     else -> strings.recite
                                 },
                                 color = if (isEngineError) Color(0xFFE05263) else themeColors.textPrimary,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = QuraniFonts.uiArabic(context)
                             )
@@ -1069,6 +1269,74 @@ fun MushafScreen(
                     }
                 }
             }
+        }
+
+        // Voice Search Candidates Dialog (Hold-to-Search results)
+        if (voiceSearchResults.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = onDismissVoiceSearch,
+                containerColor = themeColors.surface,
+                title = {
+                    Text(
+                        text = strings.voiceSearchResultsTitle,
+                        color = themeColors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        voiceSearchResults.take(5).forEach { ayah ->
+                            val sObj = surahMap[ayah.surahNumber]
+                            val sName = if (settings.language == AppLanguage.AR) (sObj?.nameAr ?: "") else (sObj?.nameEn ?: "")
+                            val ayahWord = if (settings.language == AppLanguage.AR) "آية" else "Ayah"
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = themeColors.surfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, themeColors.border, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onSelectPage(ayah.page)
+                                        onDismissVoiceSearch()
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "$sName • $ayahWord ${ayah.numberInSurah} (${strings.pageLabel} ${ayah.page})",
+                                        color = themeColors.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                    Text(
+                                        text = ayah.textUthmani,
+                                        color = themeColors.textPrimary,
+                                        fontSize = 15.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontFamily = QuraniFonts.mushaf(context, settings.fontStyle)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismissVoiceSearch) {
+                        Text(strings.closeBtnSafe(), color = themeColors.accent, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                }
+            )
         }
 
         // Tafsir Al-Muyassar + Bookmark + Note + Share Card Dialog on long-press
@@ -1263,6 +1531,7 @@ fun MushafScreen(
                     onDeleteVoicePack = onDeleteVoicePack,
                     onActivateVoicePack = onActivateVoicePack,
                     onClearVoicePackError = onClearVoicePackError,
+                    onTestVoicePack = onTestVoicePack,
                     onUpdateSettings = onUpdateSettings,
                     onResetDefaults = onResetDefaults,
                     onClose = { showDisplaySheet = false }
@@ -1347,6 +1616,8 @@ private fun MushafPageContent(
     isLandscape: Boolean = false,
     isDualSpread: Boolean = false,
     onToggleDualSpread: (Boolean) -> Unit = {},
+    pendingScrollToSurah: Int? = null,
+    onClearPendingScrollToSurah: () -> Unit = {},
     onWordTapped: (Int, Int, Int, Int) -> Unit,
     onSurahBannerTapped: (Int) -> Unit = {},
     onDoubleTapPage: () -> Unit = {},
@@ -1384,6 +1655,22 @@ private fun MushafPageContent(
     }
 
     var activeLineCenterYInPage by remember(page.pageNumber) { mutableStateOf<Float?>(null) }
+    val surahHeaderOffsets = remember(page.pageNumber) { mutableStateMapOf<Int, Float>() }
+
+    LaunchedEffect(pendingScrollToSurah, surahHeaderOffsets[pendingScrollToSurah]) {
+        val targetSurah = pendingScrollToSurah ?: return@LaunchedEffect
+        val hasSurahStart = page.ayahs.any { it.surahNumber == targetSurah && it.numberInSurah == 1 }
+        if (!hasSurahStart) return@LaunchedEffect
+        val targetY = surahHeaderOffsets[targetSurah] ?: return@LaunchedEffect
+        delay(60L)
+        if (scrollState.maxValue > 0) {
+            scrollState.animateScrollTo(
+                value = (targetY - 10f).toInt().coerceIn(0, scrollState.maxValue),
+                animationSpec = tween(durationMillis = 360)
+            )
+        }
+        onClearPendingScrollToSurah()
+    }
 
     LaunchedEffect(activeWordGlobalIndex, activeLineCenterYInPage) {
         val isPortraitFullFit = settings.fitMushaf15Lines && settings.readingMode == ReadingMode.READING && !isLandscape
@@ -1413,6 +1700,8 @@ private fun MushafPageContent(
     val topPad = if (controlsVisible) (if (isLandscape) 72.dp else 100.dp) else 26.dp
     val bottomPad = if (controlsVisible) (if (isLandscape) 74.dp else 160.dp) else 30.dp
 
+    var liveZoomScale by remember { mutableFloatStateOf(1f) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1430,19 +1719,27 @@ private fun MushafPageContent(
                             } else if (isLandscape && zoom > 1.12f && isDualSpread) {
                                 onToggleDualSpread(false)
                                 event.changes.forEach { it.consume() }
-                            } else if (kotlin.math.abs(zoom - 1f) > 0.015f) {
+                            } else if (kotlin.math.abs(zoom - 1f) > 0.004f) {
+                                liveZoomScale = (liveZoomScale * zoom).coerceIn(0.68f, 1.85f)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                        if (pressedCount == 0) {
+                            if (kotlin.math.abs(liveZoomScale - 1f) > 0.03f) {
                                 val baseSize = if (settings.fitMushaf15Lines) 20f else settings.arabicSizeSp
-                                val nextSize = (baseSize * zoom).coerceIn(14f, 42f)
+                                val nextSize = (baseSize * liveZoomScale).coerceIn(14f, 42f)
+                                liveZoomScale = 1f
                                 onUpdateSettings {
                                     it.copy(
                                         fitMushaf15Lines = false,
                                         arabicSizeSp = nextSize
                                     )
                                 }
-                                event.changes.forEach { it.consume() }
+                            } else {
+                                liveZoomScale = 1f
                             }
+                            break
                         }
-                        if (pressedCount == 0) break
                     }
                 }
             }
@@ -1466,6 +1763,10 @@ private fun MushafPageContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = liveZoomScale
+                    scaleY = liveZoomScale
+                }
                 .verticalScroll(scrollState)
                 .padding(top = topPad, bottom = bottomPad, start = 10.dp, end = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -1485,14 +1786,22 @@ private fun MushafPageContent(
                     when (seg) {
                         is PageSegment.SurahHeader -> {
                             val surah = surahMap[seg.surahNumber]
-                            SurahOrnamentBanner(
-                                surah = surah,
-                                surahNumber = seg.surahNumber,
-                                themeColors = themeColors,
-                                strings = strings,
-                                uthmanicFont = uthmanicFont,
-                                uiFont = uiFont
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { coords ->
+                                        surahHeaderOffsets[seg.surahNumber] = coords.positionInParent().y
+                                    }
+                            ) {
+                                SurahOrnamentBanner(
+                                    surah = surah,
+                                    surahNumber = seg.surahNumber,
+                                    themeColors = themeColors,
+                                    strings = strings,
+                                    uthmanicFont = uthmanicFont,
+                                    uiFont = uiFont
+                                )
+                            }
                             if (seg.surahNumber != 1 && seg.surahNumber != 9) {
                                 Text(
                                     text = strings.bismillah,
@@ -1772,6 +2081,7 @@ private fun ContinuousMushafAyahBlock(
         revealedHifzIndices,
         settings.tajweedColours,
         settings.hifzHideMode,
+        settings.hifzMaskStyle,
         settings.spotlightMode,
         settings.cursorStyle,
         usePureTextAyahMarker,
@@ -1782,6 +2092,7 @@ private fun ContinuousMushafAyahBlock(
     ) {
         var activeRange: IntRange? = null
         val missedRanges = mutableListOf<IntRange>()
+        val hiddenRanges = mutableListOf<IntRange>()
         val text = buildAnnotatedString {
             ayahs.forEach { ayah ->
                 val ayahDimmed = settings.spotlightMode && activeAyahKey != null &&
@@ -1802,10 +2113,15 @@ private fun ContinuousMushafAyahBlock(
 
                     val startChar = length
                     val spanStyle = when {
-                        isHidden -> SpanStyle(
-                            color = Color.Transparent,
-                            background = themeColors.textSecondary.copy(alpha = 0.18f)
-                        )
+                        isHidden -> when (settings.hifzMaskStyle) {
+                            HifzMaskStyle.FAINT_HINT -> SpanStyle(
+                                color = themeColors.textSecondary.copy(alpha = 0.14f)
+                            )
+                            HifzMaskStyle.DOTTED_LINE,
+                            HifzMaskStyle.SOFT_PILL -> SpanStyle(
+                                color = Color.Transparent
+                            )
+                        }
                         isActive -> SpanStyle(
                             color = themeColors.accent
                         )
@@ -1830,6 +2146,7 @@ private fun ContinuousMushafAyahBlock(
                     if (endChar > startChar) {
                         if (isActive) activeRange = startChar until endChar
                         if (isMissed && !isHidden) missedRanges.add(startChar until endChar)
+                        if (isHidden) hiddenRanges.add(startChar until endChar)
                     }
 
                     pop()
@@ -1861,11 +2178,15 @@ private fun ContinuousMushafAyahBlock(
                 append(" ")
             }
         }
-        Triple(text, activeRange, missedRanges.toList())
+        listOf(text, activeRange, missedRanges.toList(), hiddenRanges.toList())
     }
-    val annotated = wordRangesResult.first
-    val activeWordRange = wordRangesResult.second
-    val missedWordRanges = wordRangesResult.third
+    val annotated = wordRangesResult[0] as AnnotatedString
+    @Suppress("UNCHECKED_CAST")
+    val activeWordRange = wordRangesResult[1] as IntRange?
+    @Suppress("UNCHECKED_CAST")
+    val missedWordRanges = wordRangesResult[2] as List<IntRange>
+    @Suppress("UNCHECKED_CAST")
+    val hiddenWordRanges = wordRangesResult[3] as List<IntRange>
 
     val rosetteSizeSp = (effectiveArabicSize * 1.28f).sp
     val inlineContent = remember(ayahs, effectiveArabicSize, themeColors, activeAyahKey, settings.spotlightMode) {
@@ -1919,16 +2240,72 @@ private fun ContinuousMushafAyahBlock(
         }
     }
 
-    val glideSpec = spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
+    val glideSpec = spring<Float>(dampingRatio = 0.90f, stiffness = 560f)
     val animLeft by animateFloatAsState(targetValue = targetActiveBox?.get(0) ?: 0f, animationSpec = glideSpec, label = "boxL")
     val animTop by animateFloatAsState(targetValue = targetActiveBox?.get(1) ?: 0f, animationSpec = glideSpec, label = "boxT")
     val animRight by animateFloatAsState(targetValue = targetActiveBox?.get(2) ?: 0f, animationSpec = glideSpec, label = "boxR")
     val animBottom by animateFloatAsState(targetValue = targetActiveBox?.get(3) ?: 0f, animationSpec = glideSpec, label = "boxB")
     val animBoxAlpha by animateFloatAsState(
         targetValue = if (targetActiveBox != null) 1f else 0f,
-        animationSpec = tween(160),
+        animationSpec = tween(140),
         label = "boxA"
     )
+
+    val cachedHiddenBoxes = remember(layoutResult, hiddenWordRanges, settings.hifzHideMode, settings.hifzMaskStyle, density) {
+        val res = layoutResult ?: return@remember emptyList<List<Float>>()
+        if (!settings.hifzHideMode || settings.hifzMaskStyle == HifzMaskStyle.FAINT_HINT || hiddenWordRanges.isEmpty()) {
+            return@remember emptyList<List<Float>>()
+        }
+        val padX = with(density) { 5.dp.toPx() }
+        val padY = with(density) { 2.5.dp.toPx() }
+        val out = ArrayList<List<Float>>(hiddenWordRanges.size)
+        val maxOff = (annotated.length - 1).coerceAtLeast(0)
+        for (range in hiddenWordRanges) {
+            val safeStart = range.first.coerceIn(0, maxOff)
+            val safeEnd = range.last.coerceIn(safeStart, maxOff)
+            val startLine = res.getLineForOffset(safeStart)
+            val endLine = res.getLineForOffset(safeEnd)
+            for (line in startLine..endLine) {
+                val lineFirst = if (line == startLine) safeStart else res.getLineStart(line)
+                val lineLast = if (line == endLine) safeEnd else (res.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(lineFirst)
+                val bStart = res.getBoundingBox(lineFirst)
+                val bEnd = res.getBoundingBox(lineLast)
+                val l = minOf(bStart.left, bEnd.left) - padX
+                val r = maxOf(bStart.right, bEnd.right) + padX
+                val t = res.getLineTop(line) + padY
+                val b = res.getLineBottom(line) - padY
+                if (r > l && b > t) out.add(listOf(l, t, r, b))
+            }
+        }
+        out
+    }
+
+    val cachedMissedBoxes = remember(layoutResult, missedWordRanges, density) {
+        val res = layoutResult ?: return@remember emptyList<List<Float>>()
+        if (missedWordRanges.isEmpty()) return@remember emptyList<List<Float>>()
+        val padX = with(density) { 5.dp.toPx() }
+        val padY = with(density) { 2.5.dp.toPx() }
+        val out = ArrayList<List<Float>>(missedWordRanges.size)
+        val maxOff = (annotated.length - 1).coerceAtLeast(0)
+        for (range in missedWordRanges) {
+            val safeStart = range.first.coerceIn(0, maxOff)
+            val safeEnd = range.last.coerceIn(safeStart, maxOff)
+            val startLine = res.getLineForOffset(safeStart)
+            val endLine = res.getLineForOffset(safeEnd)
+            for (line in startLine..endLine) {
+                val lineFirst = if (line == startLine) safeStart else res.getLineStart(line)
+                val lineLast = if (line == endLine) safeEnd else (res.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(lineFirst)
+                val bStart = res.getBoundingBox(lineFirst)
+                val bEnd = res.getBoundingBox(lineLast)
+                val l = minOf(bStart.left, bEnd.left) - padX
+                val r = maxOf(bStart.right, bEnd.right) + padX
+                val t = res.getLineTop(line) + padY
+                val b = res.getLineBottom(line) - padY
+                if (r > l && b > t) out.add(listOf(l, t, r, b))
+            }
+        }
+        out
+    }
 
     Text(
         text = annotated,
@@ -1945,30 +2322,7 @@ private fun ContinuousMushafAyahBlock(
         modifier = Modifier
             .fillMaxWidth()
             .drawBehind {
-                val res = layoutResult ?: return@drawBehind
-                val padX = 5.dp.toPx()
-                val padY = 2.5.dp.toPx()
                 val radius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-
-                fun drawRangeSegments(range: IntRange, onSegment: (Float, Float, Float, Float) -> Unit) {
-                    val safeStart = range.first.coerceIn(0, (annotated.length - 1).coerceAtLeast(0))
-                    val safeEnd = range.last.coerceIn(safeStart, (annotated.length - 1).coerceAtLeast(safeStart))
-                    val startLine = res.getLineForOffset(safeStart)
-                    val endLine = res.getLineForOffset(safeEnd)
-                    for (line in startLine..endLine) {
-                        val lineFirst = if (line == startLine) safeStart else res.getLineStart(line)
-                        val lineLast = if (line == endLine) safeEnd else (res.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(lineFirst)
-                        val bStart = res.getBoundingBox(lineFirst)
-                        val bEnd = res.getBoundingBox(lineLast)
-                        val left = minOf(bStart.left, bEnd.left) - padX
-                        val right = maxOf(bStart.right, bEnd.right) + padX
-                        val top = res.getLineTop(line) + padY
-                        val bottom = res.getLineBottom(line) - padY
-                        if (right > left && bottom > top) {
-                            onSegment(left, top, right, bottom)
-                        }
-                    }
-                }
 
                 if (animBoxAlpha > 0.02f && animRight > animLeft && animBottom > animTop) {
                     val fillAlpha = (if (settings.cursorStyle == ReadingCursorStyle.GLOW) 0.20f else 0.13f) * animBoxAlpha
@@ -1988,15 +2342,58 @@ private fun ContinuousMushafAyahBlock(
                     )
                 }
 
-                missedWordRanges.forEach { range ->
-                    drawRangeSegments(range) { l, _, r, b ->
-                        val y = b - 1.dp.toPx()
+                if (cachedHiddenBoxes.isNotEmpty()) {
+                    when (settings.hifzMaskStyle) {
+                        HifzMaskStyle.DOTTED_LINE -> {
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            val maskColor = themeColors.accent.copy(alpha = 0.48f)
+                            val strokeW = 1.6.dp.toPx()
+                            val insetX = 4.dp.toPx()
+                            val insetY = 3.dp.toPx()
+                            for (box in cachedHiddenBoxes) {
+                                val y = box[3] - insetY
+                                drawLine(
+                                    color = maskColor,
+                                    start = Offset(box[0] + insetX, y),
+                                    end = Offset(box[2] - insetX, y),
+                                    strokeWidth = strokeW,
+                                    pathEffect = dash
+                                )
+                            }
+                        }
+                        HifzMaskStyle.SOFT_PILL -> {
+                            val pillRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                            val fillC = themeColors.textSecondary.copy(alpha = 0.12f)
+                            val strokeC = themeColors.accent.copy(alpha = 0.22f)
+                            val strokeObj = Stroke(width = 0.7.dp.toPx())
+                            val insetX = 2.dp.toPx()
+                            val insetY = 1.dp.toPx()
+                            for (box in cachedHiddenBoxes) {
+                                val w = (box[2] - box[0] - insetX * 2f).coerceAtLeast(1f)
+                                val h = (box[3] - box[1] - insetY * 2f).coerceAtLeast(1f)
+                                val tl = Offset(box[0] + insetX, box[1] + insetY)
+                                drawRoundRect(color = fillC, topLeft = tl, size = Size(w, h), cornerRadius = pillRadius)
+                                drawRoundRect(color = strokeC, topLeft = tl, size = Size(w, h), cornerRadius = pillRadius, style = strokeObj)
+                            }
+                        }
+                        HifzMaskStyle.FAINT_HINT -> Unit
+                    }
+                }
+
+                if (cachedMissedBoxes.isNotEmpty()) {
+                    val missDash = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
+                    val missColor = Color(0xFFE05263).copy(alpha = 0.85f)
+                    val missW = 2.dp.toPx()
+                    val insetX = 2.dp.toPx()
+                    val insetY = 1.dp.toPx()
+                    for (box in cachedMissedBoxes) {
+                        val y = box[3] - insetY
                         drawLine(
-                            color = Color(0xFFE05263).copy(alpha = 0.85f),
-                            start = Offset(l + 2.dp.toPx(), y),
-                            end = Offset(r - 2.dp.toPx(), y),
-                            strokeWidth = 2.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
+                            color = missColor,
+                            start = Offset(box[0] + insetX, y),
+                            end = Offset(box[2] - insetX, y),
+                            strokeWidth = missW,
+                            pathEffect = missDash
                         )
                     }
                 }
@@ -2154,12 +2551,14 @@ private fun DisplayAndRecitationSheet(
     onDeleteVoicePack: (String) -> Unit,
     onActivateVoicePack: (String) -> Unit,
     onClearVoicePackError: () -> Unit,
+    onTestVoicePack: (String) -> Unit,
     onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     var showRecitationSubpage by remember { mutableStateOf(false) }
+    var showVoicePacksSubpage by remember { mutableStateOf(false) }
     var activeHelpInfo by remember { mutableStateOf<SettingHelpInfo?>(null) }
     val isAr = settings.language == AppLanguage.AR
 
@@ -2223,7 +2622,48 @@ private fun DisplayAndRecitationSheet(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (!showRecitationSubpage) {
+        if (showVoicePacksSubpage) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TextButton(onClick = { showVoicePacksSubpage = false }) {
+                    Text(
+                        text = (if (isAr) "رجوع" else "Back"),
+                        color = themeColors.accent,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                Text(
+                    text = strings.voicePacksTitle,
+                    color = themeColors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                IconButton(onClick = onClose) {
+                    Icon(painterResource(R.drawable.ic_close), null, tint = themeColors.textPrimary)
+                }
+            }
+            VoicePacksManagerSection(
+                settings = settings,
+                themeColors = themeColors,
+                strings = strings,
+                voicePackStates = voicePackStates,
+                voicePackDownloadError = voicePackDownloadError,
+                voiceState = voiceState,
+                voiceEngineDiagnostics = voiceEngineDiagnostics,
+                voiceEngineErrorDetail = voiceEngineErrorDetail,
+                totalVoicePacksMb = totalVoicePacksMb,
+                onDownloadOrResume = onDownloadOrResumeVoicePack,
+                onPause = onPauseVoicePackDownload,
+                onCancel = onCancelVoicePackDownload,
+                onDelete = onDeleteVoicePack,
+                onActivate = onActivateVoicePack,
+                onClearError = onClearVoicePackError,
+                onTestPack = onTestVoicePack
+            )
+        } else if (!showRecitationSubpage) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2356,6 +2796,40 @@ private fun DisplayAndRecitationSheet(
             }
 
             Text(
+                text = strings.accentColorLabel,
+                color = themeColors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = QuraniFonts.uiArabic(context)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf(
+                    0xFF2B6CB0L,
+                    0xFF1E7E5CL,
+                    0xFF0E7490L,
+                    0xFF7C3AEDL,
+                    0xFFB7791FL,
+                    0xFFBE185DL
+                ).forEach { argb ->
+                    val selected = settings.highlightColorArgb == argb
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (selected) 3.dp else 1.dp,
+                                color = if (selected) themeColors.textPrimary else themeColors.border,
+                                shape = CircleShape
+                            )
+                            .clickable { onUpdateSettings { it.copy(highlightColorArgb = argb) } }
+                    )
+                }
+            }
+
+            Text(
                 text = strings.fontStyleLabel,
                 color = themeColors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
@@ -2451,14 +2925,19 @@ private fun DisplayAndRecitationSheet(
                     )
                 }
             )
-            SettingSliderRow(
-                label = strings.arabicSize,
-                valueText = "${settings.arabicSizeSp.roundToInt()}",
-                value = settings.arabicSizeSp,
-                range = 14f..42f,
-                themeColors = themeColors,
-                onValueChange = { v -> onUpdateSettings { it.copy(fitMushaf15Lines = false, arabicSizeSp = v) } }
-            )
+            val fit15Active = settings.fitMushaf15Lines && settings.readingMode == ReadingMode.READING
+            Column(modifier = Modifier.alpha(if (fit15Active) 0.45f else 1f)) {
+                SettingSliderRow(
+                    label = if (fit15Active) "${strings.arabicSize} (${strings.disabledInFit15Note})" else strings.arabicSize,
+                    valueText = "${settings.arabicSizeSp.roundToInt()}",
+                    value = settings.arabicSizeSp,
+                    range = 14f..42f,
+                    themeColors = themeColors,
+                    onValueChange = { v ->
+                        if (!fit15Active) onUpdateSettings { it.copy(arabicSizeSp = v) }
+                    }
+                )
+            }
             SettingSliderRow(
                 label = strings.meaningSize,
                 valueText = "${settings.meaningSizeSp.roundToInt()}",
@@ -2467,14 +2946,18 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onValueChange = { v -> onUpdateSettings { it.copy(meaningSizeSp = v) } }
             )
-            SettingSliderRow(
-                label = strings.lineSpacing,
-                valueText = "${(settings.lineSpacingMultiplier * 10).roundToInt() / 10f}x",
-                value = settings.lineSpacingMultiplier,
-                range = 1.25f..2.5f,
-                themeColors = themeColors,
-                onValueChange = { v -> onUpdateSettings { it.copy(lineSpacingMultiplier = v) } }
-            )
+            Column(modifier = Modifier.alpha(if (fit15Active) 0.45f else 1f)) {
+                SettingSliderRow(
+                    label = if (fit15Active) "${strings.lineSpacing} (${strings.disabledInFit15Note})" else strings.lineSpacing,
+                    valueText = "${(settings.lineSpacingMultiplier * 10).roundToInt() / 10f}x",
+                    value = settings.lineSpacingMultiplier,
+                    range = 1.25f..2.5f,
+                    themeColors = themeColors,
+                    onValueChange = { v ->
+                        if (!fit15Active) onUpdateSettings { it.copy(lineSpacingMultiplier = v) }
+                    }
+                )
+            }
 
             HorizontalDivider(color = themeColors.border)
 
@@ -2724,12 +3207,23 @@ private fun DisplayAndRecitationSheet(
                 }
             )
             SettingSwitchRow(
-                title = strings.autoLockSurahLabel,
-                subtitle = strings.autoLockSurahDesc,
-                checked = settings.autoLockSurahEnabled,
+                title = strings.prioritizeForwardLabel,
+                subtitle = strings.prioritizeForwardDesc,
+                checked = settings.prioritizeForwardProgress,
                 themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(autoLockSurahEnabled = c) } }
+                onCheckedChange = { c -> onUpdateSettings { it.copy(prioritizeForwardProgress = c) } }
             )
+            Column(modifier = Modifier.alpha(if (settings.lockSurahNoJump) 0.45f else 1f)) {
+                SettingSwitchRow(
+                    title = strings.autoLockSurahLabel,
+                    subtitle = strings.autoLockSurahDesc,
+                    checked = settings.autoLockSurahEnabled && !settings.lockSurahNoJump,
+                    themeColors = themeColors,
+                    onCheckedChange = { c ->
+                        if (!settings.lockSurahNoJump) onUpdateSettings { it.copy(autoLockSurahEnabled = c) }
+                    }
+                )
+            }
             SettingSliderRow(
                 label = strings.sensitivity,
                 valueText = "${(settings.trackingSensitivity * 100).roundToInt()}%",
@@ -2752,23 +3246,60 @@ private fun DisplayAndRecitationSheet(
                     )
                 }
             )
-            VoicePacksManagerSection(
-                settings = settings,
+            SettingSwitchRow(
+                title = strings.floatingMicLabel,
+                subtitle = strings.floatingMicDesc,
+                checked = settings.floatingMicInFullscreen,
                 themeColors = themeColors,
-                strings = strings,
-                voicePackStates = voicePackStates,
-                voicePackDownloadError = voicePackDownloadError,
-                voiceState = voiceState,
-                voiceEngineDiagnostics = voiceEngineDiagnostics,
-                voiceEngineErrorDetail = voiceEngineErrorDetail,
-                totalVoicePacksMb = totalVoicePacksMb,
-                onDownloadOrResume = onDownloadOrResumeVoicePack,
-                onPause = onPauseVoicePackDownload,
-                onCancel = onCancelVoicePackDownload,
-                onDelete = onDeleteVoicePack,
-                onActivate = onActivateVoicePack,
-                onClearError = onClearVoicePackError
+                onCheckedChange = { c -> onUpdateSettings { it.copy(floatingMicInFullscreen = c) } }
             )
+            if (settings.floatingMicInFullscreen) {
+                SettingSwitchRow(
+                    title = strings.floatingMicDraggableLabel,
+                    subtitle = strings.floatingMicDraggableDesc,
+                    checked = settings.floatingMicDraggable,
+                    themeColors = themeColors,
+                    onCheckedChange = { c -> onUpdateSettings { it.copy(floatingMicDraggable = c) } }
+                )
+            }
+
+            // Dedicated button to open Voice Packs Manager Subpage
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = themeColors.surfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, themeColors.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    .clickable { showVoicePacksSubpage = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.manageVoicePacksBtn,
+                            color = themeColors.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                        Text(
+                            text = strings.voicePacksSubtitle,
+                            color = themeColors.textSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                    Text(
+                        text = if (isAr) "‹" else "›",
+                        color = themeColors.accent,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
 
             HorizontalDivider(color = themeColors.border)
 
@@ -2781,34 +3312,99 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(hifzHideMode = c) } }
             )
-            SettingSwitchRow(
-                title = strings.strictHifzLabel,
-                subtitle = strings.strictHifzDesc,
-                checked = settings.strictHifzMode,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(strictHifzMode = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.strictHifzLabel,
-                        description = if (isAr) "يُخفي الكلمة التالية ويمنع القفز للأمام في وضع التسميع حتى تنطق الكلمة الصحيحة أو تطلب تلميحاً." else strings.strictHifzDesc,
-                        impact = if (isAr) "يعمل فقط عند تفعيل «وضع التسميع الغيبي». إذا فعّلت «تجاوز الأخطاء البسيطة»، سيتقدم بعد 3 محاولات عند التعثر." else "Active when Hifz Mode is on; Auto-Skip Slip-ups can still advance after 3 retries."
-                    )
-                }
+            // Hifz Mask Style selector (3 styles)
+            Text(
+                text = strings.hifzMaskStyleLabel,
+                color = themeColors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = QuraniFonts.uiArabic(context)
             )
-            SettingSwitchRow(
-                title = strings.autoSkipMistakesLabel,
-                subtitle = strings.autoSkipMistakesDesc,
-                checked = settings.autoSkipMinorMistakes,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(autoSkipMinorMistakes = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.autoSkipMistakesLabel,
-                        description = if (isAr) "إذا لم يتعرف المحرك على كلمة واحدة أو أخطأت فيها 3 مرات متتالية، يتجاوزها التطبيق بلطف ويسمح لك بإكمال السورة." else strings.autoSkipMistakesDesc,
-                        impact = if (isAr) "يخفف التشدد في «التحقق الصارم في التسميع الغيبي» حتى لا تتوقف القراءة." else "Softens Strict Hifz Gate so recitation never gets stuck on one word."
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    HifzMaskStyle.DOTTED_LINE to strings.hifzMaskDotted,
+                    HifzMaskStyle.SOFT_PILL to strings.hifzMaskPill,
+                    HifzMaskStyle.FAINT_HINT to strings.hifzMaskFaint
+                ).forEach { (style, label) ->
+                    val selected = settings.hifzMaskStyle == style
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) themeColors.accent.copy(alpha = 0.16f) else themeColors.surfaceElevated)
+                            .border(
+                                width = if (selected) 1.6.dp else 1.dp,
+                                color = if (selected) themeColors.accent else themeColors.border,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onUpdateSettings { it.copy(hifzMaskStyle = style) } }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) themeColors.accent else themeColors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
                 }
+            }
+
+            // Single unified 2-option Hifz Error Policy (Strict vs Auto-Skip)
+            Text(
+                text = strings.hifzErrorPolicyLabel,
+                color = themeColors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = QuraniFonts.uiArabic(context)
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isStrictPolicy = settings.strictHifzMode && !settings.autoSkipMinorMistakes
+                listOf(
+                    true to strings.hifzPolicyStrict,
+                    false to strings.hifzPolicyAutoSkip
+                ).forEach { (strictOpt, label) ->
+                    val selected = isStrictPolicy == strictOpt
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) themeColors.accent.copy(alpha = 0.16f) else themeColors.surfaceElevated)
+                            .border(
+                                width = if (selected) 1.6.dp else 1.dp,
+                                color = if (selected) themeColors.accent else themeColors.border,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                onUpdateSettings {
+                                    it.copy(
+                                        strictHifzMode = strictOpt,
+                                        autoSkipMinorMistakes = !strictOpt
+                                    )
+                                }
+                            }
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) themeColors.accent else themeColors.textPrimary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                }
+            }
             SettingSwitchRow(
                 title = strings.errorAlertLabel,
                 subtitle = strings.errorAlertDesc,
@@ -3534,7 +4130,8 @@ private fun VoicePacksManagerSection(
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
     onActivate: (String) -> Unit,
-    onClearError: () -> Unit
+    onClearError: () -> Unit,
+    onTestPack: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isAr = settings.language == AppLanguage.AR
@@ -3869,6 +4466,17 @@ private fun VoicePacksManagerSection(
                                     )
                                 }
                             }
+                            OutlinedButton(
+                                onClick = { onTestPack(pack.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "اختبار" else "Test",
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
                             if (!pack.isBuiltIn) {
                                 TextButton(onClick = { onDelete(pack.id) }) {
                                     Text(
@@ -3884,5 +4492,70 @@ private fun VoicePacksManagerSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HifzEyeIcon(
+    hidden: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.09f)
+        val path = Path().apply {
+            moveTo(w * 0.10f, h * 0.50f)
+            cubicTo(w * 0.30f, h * 0.20f, w * 0.70f, h * 0.20f, w * 0.90f, h * 0.50f)
+            cubicTo(w * 0.70f, h * 0.80f, w * 0.30f, h * 0.80f, w * 0.10f, h * 0.50f)
+            close()
+        }
+        drawPath(path = path, color = tint, style = stroke)
+        drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.50f, h * 0.50f))
+        if (hidden) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.16f, h * 0.84f),
+                end = Offset(w * 0.84f, h * 0.16f),
+                strokeWidth = w * 0.10f
+            )
+        }
+    }
+}
+
+@Composable
+private fun HintBulbIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.09f)
+        drawCircle(
+            color = tint,
+            radius = w * 0.24f,
+            center = Offset(w * 0.50f, h * 0.38f),
+            style = stroke
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.39f, h * 0.72f),
+            end = Offset(w * 0.61f, h * 0.72f),
+            strokeWidth = w * 0.09f
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.42f, h * 0.84f),
+            end = Offset(w * 0.58f, h * 0.84f),
+            strokeWidth = w * 0.09f
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.06f),
+            end = Offset(w * 0.50f, h * 0.12f),
+            strokeWidth = w * 0.08f
+        )
     }
 }

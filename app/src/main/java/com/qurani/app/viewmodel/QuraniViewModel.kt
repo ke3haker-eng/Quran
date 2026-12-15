@@ -1,5 +1,7 @@
 package com.qurani.app.viewmodel
 
+import com.qurani.app.data.local.ArabicNormalizer
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -124,6 +126,18 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val _hintFirstLetter = MutableStateFlow<String?>(null)
     val hintFirstLetter: StateFlow<String?> = _hintFirstLetter.asStateFlow()
 
+    private val _pendingScrollToSurah = MutableStateFlow<Int?>(null)
+    val pendingScrollToSurah: StateFlow<Int?> = _pendingScrollToSurah.asStateFlow()
+
+    private val _isVoiceSearchMode = MutableStateFlow(false)
+    val isVoiceSearchMode: StateFlow<Boolean> = _isVoiceSearchMode.asStateFlow()
+
+    private val _voiceSearchQuery = MutableStateFlow("")
+    val voiceSearchQuery: StateFlow<String> = _voiceSearchQuery.asStateFlow()
+
+    private val _voiceSearchResults = MutableStateFlow<List<Ayah>>(emptyList())
+    val voiceSearchResults: StateFlow<List<Ayah>> = _voiceSearchResults.asStateFlow()
+
     private var autoLockSurahCandidate: Int = -1
     private var autoLockConsecutiveHits: Int = 0
     private var maxReachedHifzIndex: Int = -1
@@ -158,6 +172,29 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             speechEngine.partialTranscript.distinctUntilChanged().collect { spoken ->
                 if (spoken.isBlank()) return@collect
+                if (_isVoiceSearchMode.value || _voiceSearchResults.value.isNotEmpty()) {
+                    _voiceSearchQuery.value = spoken
+                    val qWords = ArabicNormalizer.tokenizeForComparison(spoken)
+                    if (qWords.size >= 2) {
+                        val found = repository.search(spoken, limit = 6)
+                        if (found.isNotEmpty()) {
+                            _voiceSearchResults.value = found
+                        }
+                        val activeCandidates = _voiceSearchResults.value
+                        val distinctSurahs = activeCandidates.map { it.surahNumber }.distinct()
+                        if (qWords.size >= 4 && distinctSurahs.size == 1 && activeCandidates.isNotEmpty()) {
+                            val targetAyah = activeCandidates.first()
+                            _currentPageNumber.value = targetAyah.page
+                            targetAyah.words.lastOrNull()?.let { w ->
+                                _activeWordGlobalIndex.value = w.globalIndex
+                            }
+                            _isVoiceSearchMode.value = false
+                            _voiceSearchResults.value = emptyList()
+                            _voiceSearchQuery.value = ""
+                        }
+                    }
+                    return@collect
+                }
                 _lastHeardText.value = spoken
                 val tokens = repository.getAllTokens()
                 if (tokens.isEmpty()) return@collect
@@ -170,6 +207,17 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     activeTok.globalIndex
                 } else {
                     repository.getPage(visiblePage)?.ayahs?.firstOrNull()?.words?.firstOrNull()?.globalIndex ?: 0
+                }
+
+                val currentTok = tokens.getOrNull(currentIdx)
+                if (currentTok != null && currentTok.surahNumber != 1 && currentTok.surahNumber != 9 && currentTok.ayahNumber == 1) {
+                    val spokenWordsCheck = ArabicNormalizer.tokenizeForComparison(spoken)
+                    val bismillahSet = setOf("بسم", "الله", "الرحمن", "الرحيم")
+                    if (spokenWordsCheck.isNotEmpty() && spokenWordsCheck.all { it in bismillahSet }) {
+                        mistakeAutoHideJob?.cancel()
+                        _mistakeAlert.value = null
+                        return@collect
+                    }
                 }
 
                 val cfg = settings.value
@@ -185,7 +233,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     strictHifzMode = effectiveStrictHifz,
                     maxReachedHifzIndex = maxReachedHifzIndex,
                     verificationLevel = cfg.verificationLevel,
-                    stayInAyahContext = cfg.stayInAyahContext
+                    stayInAyahContext = cfg.stayInAyahContext,
+                    prioritizeForwardProgress = cfg.prioritizeForwardProgress
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
@@ -227,7 +276,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     pendingMistakeTimeMs = nowMs
 
-                    if (cfg.autoSkipMinorMistakes && pendingMistakeHits >= 3) {
+                    if (!effectiveStrictHifz && cfg.autoSkipMinorMistakes && pendingMistakeHits >= 3) {
                         val skipIdx = result.mistakeAlert.wordGlobalIndex.coerceIn(0, tokens.lastIndex)
                         val skipTok = tokens[skipIdx]
                         _activeWordGlobalIndex.value = skipIdx
@@ -357,7 +406,63 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
     fun jumpToSurah(surahNumber: Int) {
         val page = repository.getSurahStartPage(surahNumber)
+        _pendingScrollToSurah.value = surahNumber
         selectPage(page)
+    }
+
+    fun clearPendingScrollToSurah() {
+        _pendingScrollToSurah.value = null
+    }
+
+    fun startVoiceSearch() {
+        _isVoiceSearchMode.value = true
+        _voiceSearchQuery.value = ""
+        _voiceSearchResults.value = emptyList()
+        val cfg = settings.value
+        val pack = AVAILABLE_VOICE_PACKS.firstOrNull { it.id == cfg.activeVoicePackId }
+            ?: AVAILABLE_VOICE_PACKS.first()
+        val packDir = if (pack.isBuiltIn) null else voicePackDownloader.getPackDir(pack.id)
+        speechEngine.startListening(
+            packId = pack.id,
+            packDir = packDir,
+            engineType = pack.engineType,
+            noiseSuppressionEnabled = cfg.noiseSuppressionEnabled,
+            fastResponseMode = true,
+            recitationPace = cfg.recitationPace
+        )
+    }
+
+    fun stopVoiceSearchAndResolve() {
+        if (!_isVoiceSearchMode.value) return
+        _isVoiceSearchMode.value = false
+        val q = _voiceSearchQuery.value.trim()
+        if (q.isNotBlank()) {
+            val found = repository.search(q, limit = 6)
+            _voiceSearchResults.value = found
+            if (found.isEmpty()) {
+                speechEngine.stopListening()
+            }
+        } else {
+            speechEngine.stopListening()
+        }
+    }
+
+    fun dismissVoiceSearchResults() {
+        _voiceSearchResults.value = emptyList()
+        _voiceSearchQuery.value = ""
+        if (!_isVoiceSearchMode.value && voiceState.value is VoiceEngineState.Listening) {
+            speechEngine.stopListening()
+        }
+    }
+
+    fun testVoicePack(packId: String) {
+        val pack = AVAILABLE_VOICE_PACKS.firstOrNull { it.id == packId } ?: return
+        val packDir = if (pack.isBuiltIn) null else voicePackDownloader.getPackDir(pack.id)
+        speechEngine.initModel(
+            packId = pack.id,
+            packDir = packDir,
+            engineType = pack.engineType
+        )
     }
 
     fun jumpToJuz(juzNumber: Int) {
