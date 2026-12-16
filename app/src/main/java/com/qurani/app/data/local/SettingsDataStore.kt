@@ -9,7 +9,13 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.qurani.app.data.model.AppLanguage
+import com.qurani.app.data.model.HifzMistakeRecord
+import com.qurani.app.data.model.RecitationHistoryRecord
+import org.json.JSONArray
+import org.json.JSONObject
+import com.qurani.app.data.model.HifzErrorPolicy
 import com.qurani.app.data.model.HifzMaskStyle
+import com.qurani.app.data.model.PageTransitionStyle
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
 import com.qurani.app.data.model.ReadingCursorStyle
@@ -40,8 +46,13 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_MISTAKES = booleanPreferencesKey("show_mistakes")
         val LOCK_SURAH_NO_JUMP = booleanPreferencesKey("lock_surah_no_jump")
         val AUTO_LOCK_SURAH = booleanPreferencesKey("auto_lock_surah")
+        val AUTO_ADVANCE_SURAH_END = booleanPreferencesKey("auto_advance_surah_end")
+        val RECITATION_HISTORY_JSON = stringPreferencesKey("recitation_history_json")
         val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
         val STRICT_HIFZ_MODE = booleanPreferencesKey("strict_hifz_mode")
+        val HIFZ_ERROR_POLICY = stringPreferencesKey("hifz_error_policy")
+        val HIFZ_REVEAL_ANIMATION = booleanPreferencesKey("hifz_reveal_animation")
+        val PAGE_TRANSITION_STYLE = stringPreferencesKey("page_transition_style")
         val FAST_RESPONSE_MODE = booleanPreferencesKey("fast_response_mode")
         val VERIFICATION_LEVEL = stringPreferencesKey("verification_level")
         val RECITATION_PACE = stringPreferencesKey("recitation_pace")
@@ -90,7 +101,7 @@ class SettingsDataStore(private val context: Context) {
             pageTheme = prefs[Keys.PAGE_THEME]?.let { runCatching { PageTheme.valueOf(it) }.getOrNull() } ?: PageTheme.SEPIA,
             textTone = prefs[Keys.TEXT_TONE]?.let { runCatching { TextTone.valueOf(it) }.getOrNull() } ?: TextTone.STANDARD,
             readingMode = prefs[Keys.READING_MODE]?.let { runCatching { ReadingMode.valueOf(it) }.getOrNull() } ?: ReadingMode.READING,
-            fontStyle = prefs[Keys.FONT_STYLE]?.let { runCatching { MushafFontStyle.valueOf(it) }.getOrNull() } ?: MushafFontStyle.UTHMANIC_HAFS,
+            fontStyle = prefs[Keys.FONT_STYLE]?.let { runCatching { MushafFontStyle.valueOf(it) }.getOrNull() } ?: MushafFontStyle.KFGQPC_HAFS_V30,
             fitMushaf15Lines = prefs[Keys.FIT_MUSHAF_15_LINES] ?: true,
             pinchToZoomEnabled = prefs[Keys.PINCH_TO_ZOOM] ?: true,
             arabicSizeSp = prefs[Keys.ARABIC_SIZE] ?: 22f,
@@ -100,8 +111,12 @@ class SettingsDataStore(private val context: Context) {
             showMistakes = prefs[Keys.SHOW_MISTAKES] ?: true,
             lockSurahNoJump = prefs[Keys.LOCK_SURAH_NO_JUMP] ?: true,
             autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
+            autoAdvanceOnSurahEnd = prefs[Keys.AUTO_ADVANCE_SURAH_END] ?: true,
             noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
-            strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: true,
+            strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: false,
+            hifzErrorPolicy = prefs[Keys.HIFZ_ERROR_POLICY]?.let { runCatching { HifzErrorPolicy.valueOf(it) }.getOrNull() } ?: HifzErrorPolicy.FREE_FLOW,
+            hifzRevealAnimationEnabled = prefs[Keys.HIFZ_REVEAL_ANIMATION] ?: true,
+            pageTransitionStyle = prefs[Keys.PAGE_TRANSITION_STYLE]?.let { runCatching { PageTransitionStyle.valueOf(it) }.getOrNull() } ?: PageTransitionStyle.BOOK_CURL,
             fastResponseMode = prefs[Keys.FAST_RESPONSE_MODE] ?: true,
             verificationLevel = prefs[Keys.VERIFICATION_LEVEL]?.let { runCatching { VerificationLevel.valueOf(it) }.getOrNull() } ?: VerificationLevel.BALANCED,
             recitationPace = prefs[Keys.RECITATION_PACE]?.let { runCatching { RecitationPace.valueOf(it) }.getOrNull() } ?: RecitationPace.BALANCED,
@@ -167,8 +182,12 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.SHOW_MISTAKES] = next.showMistakes
             prefs[Keys.LOCK_SURAH_NO_JUMP] = next.lockSurahNoJump
             prefs[Keys.AUTO_LOCK_SURAH] = next.autoLockSurahEnabled
+            prefs[Keys.AUTO_ADVANCE_SURAH_END] = next.autoAdvanceOnSurahEnd
             prefs[Keys.NOISE_SUPPRESSION] = next.noiseSuppressionEnabled
             prefs[Keys.STRICT_HIFZ_MODE] = next.strictHifzMode
+            prefs[Keys.HIFZ_ERROR_POLICY] = next.hifzErrorPolicy.name
+            prefs[Keys.HIFZ_REVEAL_ANIMATION] = next.hifzRevealAnimationEnabled
+            prefs[Keys.PAGE_TRANSITION_STYLE] = next.pageTransitionStyle.name
             prefs[Keys.FAST_RESPONSE_MODE] = next.fastResponseMode
             prefs[Keys.VERIFICATION_LEVEL] = next.verificationLevel.name
             prefs[Keys.RECITATION_PACE] = next.recitationPace.name
@@ -210,6 +229,94 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LAST_PAGE] = next.lastPage
             prefs[Keys.MIC_ONBOARDING] = next.micOnboardingCompleted
         }
+    }
+
+
+    val recitationHistoryFlow: Flow<List<RecitationHistoryRecord>> = context.dataStore.data.map { prefs ->
+        parseRecitationHistory(prefs[Keys.RECITATION_HISTORY_JSON])
+    }
+
+    suspend fun saveRecitationHistoryRecord(record: RecitationHistoryRecord) {
+        context.dataStore.edit { prefs ->
+            val current = parseRecitationHistory(prefs[Keys.RECITATION_HISTORY_JSON]).toMutableList()
+            current.add(0, record)
+            val trimmed = current.take(80)
+            prefs[Keys.RECITATION_HISTORY_JSON] = encodeRecitationHistory(trimmed)
+        }
+    }
+
+    suspend fun clearRecitationHistory() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.RECITATION_HISTORY_JSON)
+        }
+    }
+
+    private fun parseRecitationHistory(raw: String?): List<RecitationHistoryRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val mArr = o.optJSONArray("mistakes") ?: JSONArray()
+                    val mistakes = buildList {
+                        for (j in 0 until mArr.length()) {
+                            val mo = mArr.getJSONObject(j)
+                            add(
+                                HifzMistakeRecord(
+                                    surahNumber = mo.optInt("surahNumber", 1),
+                                    ayahNumber = mo.optInt("ayahNumber", 1),
+                                    expectedWord = mo.optString("expectedWord", ""),
+                                    spokenWord = mo.optString("spokenWord", ""),
+                                    reasonAr = mo.optString("reasonAr", ""),
+                                    reasonEn = mo.optString("reasonEn", "")
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        RecitationHistoryRecord(
+                            id = o.optString("id", i.toString()),
+                            timestampMillis = o.optLong("timestampMillis", 0L),
+                            titleAr = o.optString("titleAr", ""),
+                            titleEn = o.optString("titleEn", ""),
+                            totalWords = o.optInt("totalWords", 0),
+                            mistakesCount = o.optInt("mistakesCount", 0),
+                            accuracyPercent = o.optInt("accuracyPercent", 100),
+                            mistakes = mistakes
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeRecitationHistory(records: List<RecitationHistoryRecord>): String {
+        val arr = JSONArray()
+        for (r in records) {
+            val o = JSONObject()
+            o.put("id", r.id)
+            o.put("timestampMillis", r.timestampMillis)
+            o.put("titleAr", r.titleAr)
+            o.put("titleEn", r.titleEn)
+            o.put("totalWords", r.totalWords)
+            o.put("mistakesCount", r.mistakesCount)
+            o.put("accuracyPercent", r.accuracyPercent)
+            val mArr = JSONArray()
+            for (m in r.mistakes) {
+                val mo = JSONObject()
+                mo.put("surahNumber", m.surahNumber)
+                mo.put("ayahNumber", m.ayahNumber)
+                mo.put("expectedWord", m.expectedWord)
+                mo.put("spokenWord", m.spokenWord)
+                mo.put("reasonAr", m.reasonAr)
+                mo.put("reasonEn", m.reasonEn)
+                mArr.put(mo)
+            }
+            o.put("mistakes", mArr)
+            arr.put(o)
+        }
+        return arr.toString()
     }
 
     suspend fun resetToDefaults() {

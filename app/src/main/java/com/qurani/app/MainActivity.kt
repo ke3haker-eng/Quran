@@ -79,43 +79,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: QuraniViewModel = viewModel()
             val settings by vm.settings.collectAsState()
-            val surahs by vm.surahs.collectAsState()
-            val pages by vm.pages.collectAsState()
-            val currentPage by vm.currentPageNumber.collectAsState()
-            val activeWordIdx by vm.activeWordGlobalIndex.collectAsState()
-            val missedWords by vm.missedWordIndices.collectAsState()
-            val revealedHifz by vm.revealedHifzIndices.collectAsState()
-            val playingSurah by vm.playingSurah.collectAsState()
-            val playingReciterId by vm.playingReciterId.collectAsState()
-            val audioIsPaused by vm.audioIsPaused.collectAsState()
-            val audioPositionMs by vm.audioPositionMs.collectAsState()
-            val audioDurationMs by vm.audioDurationMs.collectAsState()
-            val downloadingProgress by vm.downloadingProgress.collectAsState()
-            val audioDownloadedTick by vm.audioDownloadedTick.collectAsState()
-            val audioDownloadError by vm.audioDownloadError.collectAsState()
-            val voicePackStates by vm.voicePackStates.collectAsState()
-            val voicePackInstalledTick by vm.voicePackInstalledTick.collectAsState()
-            val voicePackDownloadError by vm.voicePackDownloadError.collectAsState()
-            val qcfFontPackState by vm.qcfFontPackState.collectAsState()
-            val voiceEngineDiagnostics by vm.voiceEngineDiagnostics.collectAsState()
-            val voiceEngineErrorDetail by vm.voiceEngineErrorDetail.collectAsState()
-            val searchResults by vm.searchResults.collectAsState()
-            val customTexts by vm.customTexts.collectAsState()
-            val sessions by vm.sessions.collectAsState()
-            val weakAreas by vm.weakAreas.collectAsState()
-            val voiceState by vm.voiceState.collectAsState()
-            val lastHeardText by vm.lastHeardText.collectAsState()
-            val mistakeAlert by vm.mistakeAlert.collectAsState()
-            val hifzRangeSession by vm.hifzRangeSession.collectAsState()
-            val isAutoLockedSurah by vm.isAutoLockedSurah.collectAsState()
-            val hintFirstLetter by vm.hintFirstLetter.collectAsState()
-            val pendingScrollToSurah by vm.pendingScrollToSurah.collectAsState()
-            val isVoiceSearchMode by vm.isVoiceSearchMode.collectAsState()
-            val voiceSearchQuery by vm.voiceSearchQuery.collectAsState()
-            val voiceSearchResults by vm.voiceSearchResults.collectAsState()
-            val bookmarks by vm.bookmarks.collectAsState()
-            val ayahNotes by vm.ayahNotes.collectAsState()
-
             val strings = remember(settings.language) { stringsFor(settings.language) }
             val themeColors = remember(settings.pageTheme, settings.textTone, settings.highlightColorArgb) {
                 resolveThemeColors(settings.pageTheme, settings.textTone, settings.highlightColorArgb)
@@ -179,6 +142,7 @@ class MainActivity : ComponentActivity() {
                     background = themeColors.background
                 )
             }
+
             MaterialTheme(colorScheme = dynamicColorScheme) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                     if (showSplash) {
@@ -191,145 +155,32 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Box(modifier = Modifier.fillMaxSize()) {
                             when (selectedTab) {
-                                0 -> PracticeScreen(
+                                0 -> PracticeTabHost(
+                                    vm = vm,
                                     settings = settings,
                                     themeColors = themeColors,
                                     strings = strings,
-                                    surahs = surahs,
-                                    sessions = sessions,
-                                    weakAreas = weakAreas,
-                                    bookmarks = bookmarks,
-                                    ayahNotes = ayahNotes,
-                                    customTexts = customTexts,
-                                    playingSurah = playingSurah,
-                                    downloadingProgress = downloadingProgress,
-                                    audioDownloadedTick = audioDownloadedTick,
-                                    audioDownloadError = audioDownloadError,
-                                    isSurahDownloaded = vm::isSurahDownloaded,
-                                    isSurahBundled = vm::isSurahBundled,
-                                    getSurahSizeMb = vm::getSurahAudioSizeMb,
-                                    getTotalDownloadedMb = vm::getTotalDownloadedAudioMb,
-                                    onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
-                                    onCancelDownload = vm::cancelSurahDownload,
-                                    onDeleteSurahAudio = vm::deleteSurahAudio,
-                                    onUpdateSettings = vm::updateSettings,
-                                    voiceState = voiceState,
-                                    onContinueMushaf = { selectedTab = 1 },
-                                    onOpenPage = { pageNum ->
-                                        vm.selectPage(pageNum)
-                                        selectedTab = 1
-                                    },
-                                    onOpenSurah = { surahNum ->
-                                        vm.jumpToSurah(surahNum)
-                                        selectedTab = 1
-                                    },
-                                    onStartHifzRangeDrill = { surahNum, startAyah, endAyah, maskWords ->
-                                        vm.startHifzRangeDrill(surahNum, startAyah, endAyah, maskWords)
-                                        selectedTab = 1
-                                    },
-                                    onUpdateKhatmahDailyPages = { pagesPerDay ->
-                                        vm.updateSettings { it.copy(khatmahDailyPages = pagesPerDay) }
-                                    },
-                                    onToggleSurahAudio = vm::toggleSurahAudio,
-                                    onMarkWeakMastered = vm::markWeakAreaMastered,
-                                    onSaveCustomText = vm::saveCustomText,
-                                    onDeleteCustomText = vm::deleteCustomText,
-                                    onToggleRecite = {
-                                        if (hasMicPermission) vm.toggleRecitation() else showMicPrompt = true
-                                    }
+                                    hasMicPermission = hasMicPermission,
+                                    onShowMicPrompt = { showMicPrompt = true },
+                                    onNavigateToMushaf = { selectedTab = 1 }
                                 )
-                                1 -> MushafScreen(
-                                    pages = pages,
-                                    surahs = surahs,
-                                    currentPageNumber = currentPage,
-                                    activeWordGlobalIndex = activeWordIdx,
-                                    missedWordIndices = missedWords,
-                                    revealedHifzIndices = revealedHifz,
-                                    playingSurah = playingSurah,
-                                    playingReciterId = playingReciterId,
-                                    audioIsPaused = audioIsPaused,
-                                    audioPositionMs = audioPositionMs,
-                                    audioDurationMs = audioDurationMs,
-                                    getAvailableRecitersForSurah = vm::getAvailableRecitersForSurah,
-                                    hasOfflineAudio = vm::hasOfflineAudio,
-                                    downloadingProgress = downloadingProgress,
-                                    audioDownloadedTick = audioDownloadedTick,
-                                    onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
-                                    onCancelDownload = vm::cancelSurahDownload,
-                                    voicePackStates = voicePackStates,
-                                    voicePackDownloadError = voicePackDownloadError,
-                                    voiceEngineDiagnostics = voiceEngineDiagnostics,
-                                    voiceEngineErrorDetail = voiceEngineErrorDetail,
-                                    totalVoicePacksMb = remember(voicePackInstalledTick) { vm.getTotalVoicePacksMb() },
-                                    onDownloadOrResumeVoicePack = { vm.downloadOrResumeVoicePack(it, strings.wifiRequiredError) },
-                                    onPauseVoicePackDownload = vm::pauseVoicePackDownload,
-                                    onCancelVoicePackDownload = vm::cancelVoicePackDownload,
-                                    onDeleteVoicePack = vm::deleteVoicePack,
-                                    onActivateVoicePack = vm::activateVoicePack,
-                                    onClearVoicePackError = vm::clearVoicePackError,
-                                    onTestVoicePack = vm::testVoicePack,
-                                    qcfFontPackState = qcfFontPackState,
-                                    onDownloadQcfFontPack = { vm.downloadQcfFontPack(strings.wifiRequiredError) },
-                                    onPauseQcfFontPackDownload = vm::pauseQcfFontPackDownload,
-                                    onDeleteQcfFontPack = vm::deleteQcfFontPack,
-                                    onToggleHifzHideMode = vm::toggleHifzHideMode,
-                                    pendingScrollToSurah = pendingScrollToSurah,
-                                    onClearPendingScrollToSurah = vm::clearPendingScrollToSurah,
-                                    isVoiceSearchMode = isVoiceSearchMode,
-                                    voiceSearchQuery = voiceSearchQuery,
-                                    voiceSearchResults = voiceSearchResults,
-                                    onStartVoiceSearch = {
-                                        if (hasMicPermission) vm.startVoiceSearch() else showMicPrompt = true
-                                    },
-                                    onStopVoiceSearch = vm::stopVoiceSearchAndResolve,
-                                    onDismissVoiceSearch = vm::dismissVoiceSearchResults,
+                                1 -> MushafTabHost(
+                                    vm = vm,
                                     settings = settings,
                                     themeColors = themeColors,
                                     strings = strings,
-                                    voiceState = voiceState,
-                                    lastHeardText = lastHeardText,
-                                    mistakeAlert = mistakeAlert,
-                                    hifzRangeSession = hifzRangeSession,
-                                    isAutoLockedSurah = isAutoLockedSurah,
-                                    hintFirstLetter = hintFirstLetter,
-                                    bookmarks = bookmarks,
-                                    ayahNotes = ayahNotes,
-                                    searchResults = searchResults,
-                                    onSelectPage = vm::selectPage,
-                                    onSelectSurah = vm::jumpToSurah,
-                                    onSelectJuz = vm::jumpToJuz,
-                                    onWordTapped = vm::onWordTapped,
-                                    onHintNextWord = vm::revealHintNextWord,
-                                    onUnlockAutoSurah = vm::unlockAutoSurah,
-                                    onToggleManualSurahLock = vm::toggleManualSurahLock,
-                                    onToggleAudioPauseResume = vm::toggleAudioPauseResume,
-                                    onSeekAudioTo = vm::seekAudioTo,
-                                    onSeekAudioBy = vm::seekAudioBy,
-                                    onSwitchAudioReciter = vm::switchAudioReciter,
-                                    onStopAudio = vm::stopAudio,
-                                    onControlsVisibilityChanged = { mushafControlsVisible = it },
-                                    onDismissMistakeAlert = vm::dismissMistakeAlert,
-                                    onToggleBookmark = vm::toggleBookmark,
-                                    onSaveAyahNote = vm::saveAyahNote,
-                                    onToggleSurahAudio = vm::toggleSurahAudio,
-                                    onToggleRecite = {
-                                        if (hasMicPermission) {
-                                            vm.toggleRecitation()
-                                        } else {
-                                            showMicPrompt = true
-                                        }
-                                    },
-                                    onSearch = vm::searchQuran,
-                                    onUpdateSettings = vm::updateSettings,
-                                    onRepeatHifzRange = vm::repeatHifzRangeDrill,
-                                    onDismissHifzRange = vm::dismissHifzRangeSession,
-                                    onResetDefaults = vm::resetSettingsToDefaults
+                                    hasMicPermission = hasMicPermission,
+                                    onShowMicPrompt = { showMicPrompt = true },
+                                    onControlsVisibilityChanged = { mushafControlsVisible = it }
                                 )
-                                2 -> ScoresScreen(
-                                    sessions = sessions,
-                                    themeColors = themeColors,
-                                    strings = strings
-                                )
+                                2 -> {
+                                    val sessions by vm.sessions.collectAsState()
+                                    ScoresScreen(
+                                        sessions = sessions,
+                                        themeColors = themeColors,
+                                        strings = strings
+                                    )
+                                }
                                 3 -> ProfileScreen(
                                     settings = settings,
                                     themeColors = themeColors,
@@ -383,6 +234,217 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+@Composable
+private fun PracticeTabHost(
+    vm: QuraniViewModel,
+    settings: com.qurani.app.data.model.RecitationSettings,
+    themeColors: com.qurani.app.data.model.ThemeColors,
+    strings: com.qurani.app.ui.i18n.AppStrings,
+    hasMicPermission: Boolean,
+    onShowMicPrompt: () -> Unit,
+    onNavigateToMushaf: () -> Unit
+) {
+    val surahs by vm.surahs.collectAsState()
+    val sessions by vm.sessions.collectAsState()
+    val weakAreas by vm.weakAreas.collectAsState()
+    val bookmarks by vm.bookmarks.collectAsState()
+    val ayahNotes by vm.ayahNotes.collectAsState()
+    val customTexts by vm.customTexts.collectAsState()
+    val playingSurah by vm.playingSurah.collectAsState()
+    val downloadingProgress by vm.downloadingProgress.collectAsState()
+    val audioDownloadedTick by vm.audioDownloadedTick.collectAsState()
+    val audioDownloadError by vm.audioDownloadError.collectAsState()
+    val voiceState by vm.voiceState.collectAsState()
+    val recitationHistory by vm.recitationHistory.collectAsState()
+
+    PracticeScreen(
+        settings = settings,
+        themeColors = themeColors,
+        strings = strings,
+        surahs = surahs,
+        sessions = sessions,
+        weakAreas = weakAreas,
+        bookmarks = bookmarks,
+        ayahNotes = ayahNotes,
+        customTexts = customTexts,
+        playingSurah = playingSurah,
+        downloadingProgress = downloadingProgress,
+        audioDownloadedTick = audioDownloadedTick,
+        audioDownloadError = audioDownloadError,
+        isSurahDownloaded = vm::isSurahDownloaded,
+        isSurahBundled = vm::isSurahBundled,
+        getSurahSizeMb = vm::getSurahAudioSizeMb,
+        getTotalDownloadedMb = vm::getTotalDownloadedAudioMb,
+        onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
+        onDownloadMultipleSurahs = { list -> vm.downloadMultipleSurahAudio(list, strings.wifiRequiredError) },
+        onCancelDownload = vm::cancelSurahDownload,
+        onDeleteSurahAudio = vm::deleteSurahAudio,
+        onUpdateSettings = vm::updateSettings,
+        voiceState = voiceState,
+        onContinueMushaf = onNavigateToMushaf,
+        onOpenPage = { pageNum ->
+            vm.selectPage(pageNum)
+            onNavigateToMushaf()
+        },
+        onOpenSurah = { surahNum ->
+            vm.jumpToSurah(surahNum)
+            onNavigateToMushaf()
+        },
+        onStartHifzRangeDrill = { surahNum, startAyah, endAyah, maskWords ->
+            vm.startHifzRangeDrill(surahNum, startAyah, endAyah, maskWords)
+            onNavigateToMushaf()
+        },
+        onStartMultiHifzRangeDrill = { specs, maskWords ->
+            vm.startMultiHifzRangeDrill(specs, maskWords)
+            onNavigateToMushaf()
+        },
+        recitationHistory = recitationHistory,
+        onClearRecitationHistory = vm::clearRecitationHistory,
+        onUpdateKhatmahDailyPages = { pagesPerDay ->
+            vm.updateSettings { it.copy(khatmahDailyPages = pagesPerDay) }
+        },
+        onToggleSurahAudio = vm::toggleSurahAudio,
+        onMarkWeakMastered = vm::markWeakAreaMastered,
+        onSaveCustomText = vm::saveCustomText,
+        onDeleteCustomText = vm::deleteCustomText,
+        onToggleRecite = {
+            if (hasMicPermission) vm.toggleRecitation() else onShowMicPrompt()
+        }
+    )
+}
+
+@Composable
+private fun MushafTabHost(
+    vm: QuraniViewModel,
+    settings: com.qurani.app.data.model.RecitationSettings,
+    themeColors: com.qurani.app.data.model.ThemeColors,
+    strings: com.qurani.app.ui.i18n.AppStrings,
+    hasMicPermission: Boolean,
+    onShowMicPrompt: () -> Unit,
+    onControlsVisibilityChanged: (Boolean) -> Unit
+) {
+    val pages by vm.pages.collectAsState()
+    val surahs by vm.surahs.collectAsState()
+    val currentPage by vm.currentPageNumber.collectAsState()
+    val activeWordIdx by vm.activeWordGlobalIndex.collectAsState()
+    val missedWords by vm.missedWordIndices.collectAsState()
+    val revealedHifz by vm.revealedHifzIndices.collectAsState()
+    val playingSurah by vm.playingSurah.collectAsState()
+    val playingReciterId by vm.playingReciterId.collectAsState()
+    val audioIsPaused by vm.audioIsPaused.collectAsState()
+    val audioPositionMs by vm.audioPositionMs.collectAsState()
+    val audioDurationMs by vm.audioDurationMs.collectAsState()
+    val downloadingProgress by vm.downloadingProgress.collectAsState()
+    val audioDownloadedTick by vm.audioDownloadedTick.collectAsState()
+    val voicePackStates by vm.voicePackStates.collectAsState()
+    val voicePackInstalledTick by vm.voicePackInstalledTick.collectAsState()
+    val voicePackDownloadError by vm.voicePackDownloadError.collectAsState()
+    val voiceEngineDiagnostics by vm.voiceEngineDiagnostics.collectAsState()
+    val voiceEngineErrorDetail by vm.voiceEngineErrorDetail.collectAsState()
+    val qcfFontPackState by vm.qcfFontPackState.collectAsState()
+    val pendingScrollToSurah by vm.pendingScrollToSurah.collectAsState()
+    val isVoiceSearchMode by vm.isVoiceSearchMode.collectAsState()
+    val voiceSearchQuery by vm.voiceSearchQuery.collectAsState()
+    val voiceSearchResults by vm.voiceSearchResults.collectAsState()
+    val voiceState by vm.voiceState.collectAsState()
+    val lastHeardText by vm.lastHeardText.collectAsState()
+    val mistakeAlert by vm.mistakeAlert.collectAsState()
+    val hifzRangeSession by vm.hifzRangeSession.collectAsState()
+    val isAutoLockedSurah by vm.isAutoLockedSurah.collectAsState()
+    val hintFirstLetter by vm.hintFirstLetter.collectAsState()
+    val bookmarks by vm.bookmarks.collectAsState()
+    val ayahNotes by vm.ayahNotes.collectAsState()
+    val searchResults by vm.searchResults.collectAsState()
+
+    MushafScreen(
+        pages = pages,
+        surahs = surahs,
+        currentPageNumber = currentPage,
+        activeWordGlobalIndex = activeWordIdx,
+        missedWordIndices = missedWords,
+        revealedHifzIndices = revealedHifz,
+        playingSurah = playingSurah,
+        playingReciterId = playingReciterId,
+        audioIsPaused = audioIsPaused,
+        audioPositionMs = audioPositionMs,
+        audioDurationMs = audioDurationMs,
+        getAvailableRecitersForSurah = vm::getAvailableRecitersForSurah,
+        hasOfflineAudio = vm::hasOfflineAudio,
+        downloadingProgress = downloadingProgress,
+        audioDownloadedTick = audioDownloadedTick,
+        onDownloadSurah = { vm.downloadSurahAudio(it, strings.wifiRequiredError) },
+        onCancelDownload = vm::cancelSurahDownload,
+        voicePackStates = voicePackStates,
+        voicePackDownloadError = voicePackDownloadError,
+        voiceEngineDiagnostics = voiceEngineDiagnostics,
+        voiceEngineErrorDetail = voiceEngineErrorDetail,
+        totalVoicePacksMb = remember(voicePackInstalledTick) { vm.getTotalVoicePacksMb() },
+        onDownloadOrResumeVoicePack = { vm.downloadOrResumeVoicePack(it, strings.wifiRequiredError) },
+        onPauseVoicePackDownload = vm::pauseVoicePackDownload,
+        onCancelVoicePackDownload = vm::cancelVoicePackDownload,
+        onDeleteVoicePack = vm::deleteVoicePack,
+        onActivateVoicePack = vm::activateVoicePack,
+        onClearVoicePackError = vm::clearVoicePackError,
+        onTestVoicePack = vm::testVoicePack,
+        qcfFontPackState = qcfFontPackState,
+        onDownloadQcfFontPack = { vm.downloadQcfFontPack(strings.wifiRequiredError) },
+        onPauseQcfFontPackDownload = vm::pauseQcfFontPackDownload,
+        onDeleteQcfFontPack = vm::deleteQcfFontPack,
+        onToggleHifzHideMode = vm::toggleHifzHideMode,
+        pendingScrollToSurah = pendingScrollToSurah,
+        onClearPendingScrollToSurah = vm::clearPendingScrollToSurah,
+        isVoiceSearchMode = isVoiceSearchMode,
+        voiceSearchQuery = voiceSearchQuery,
+        voiceSearchResults = voiceSearchResults,
+        onStartVoiceSearch = {
+            if (hasMicPermission) vm.startVoiceSearch() else onShowMicPrompt()
+        },
+        onStopVoiceSearch = vm::stopVoiceSearchAndResolve,
+        onDismissVoiceSearch = vm::dismissVoiceSearchResults,
+        settings = settings,
+        themeColors = themeColors,
+        strings = strings,
+        voiceState = voiceState,
+        lastHeardText = lastHeardText,
+        mistakeAlert = mistakeAlert,
+        hifzRangeSession = hifzRangeSession,
+        isAutoLockedSurah = isAutoLockedSurah,
+        hintFirstLetter = hintFirstLetter,
+        bookmarks = bookmarks,
+        ayahNotes = ayahNotes,
+        searchResults = searchResults,
+        onSelectPage = vm::selectPage,
+        onSelectSurah = vm::jumpToSurah,
+        onSelectJuz = vm::jumpToJuz,
+        onWordTapped = vm::onWordTapped,
+        onHintNextWord = vm::revealHintNextWord,
+        onUnlockAutoSurah = vm::unlockAutoSurah,
+        onToggleManualSurahLock = vm::toggleManualSurahLock,
+        onToggleAudioPauseResume = vm::toggleAudioPauseResume,
+        onSeekAudioTo = vm::seekAudioTo,
+        onSeekAudioBy = vm::seekAudioBy,
+        onSwitchAudioReciter = vm::switchAudioReciter,
+        onStopAudio = vm::stopAudio,
+        onControlsVisibilityChanged = onControlsVisibilityChanged,
+        onDismissMistakeAlert = vm::dismissMistakeAlert,
+        onToggleBookmark = vm::toggleBookmark,
+        onSaveAyahNote = vm::saveAyahNote,
+        onToggleSurahAudio = vm::toggleSurahAudio,
+        onToggleRecite = {
+            if (hasMicPermission) {
+                vm.toggleRecitation()
+            } else {
+                onShowMicPrompt()
+            }
+        },
+        onSearch = vm::searchQuran,
+        onUpdateSettings = vm::updateSettings,
+        onRepeatHifzRange = vm::repeatHifzRangeDrill,
+        onDismissHifzRange = vm::dismissHifzRangeSession,
+        onResetDefaults = vm::resetSettingsToDefaults
+    )
 }
 
 @Composable

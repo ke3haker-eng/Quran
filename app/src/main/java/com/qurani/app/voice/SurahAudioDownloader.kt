@@ -94,6 +94,32 @@ class SurahAudioDownloader(private val context: Context) {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
+
+    fun downloadMultipleSurahs(
+        surahNumbers: List<Int>,
+        reciterId: String,
+        wifiOnly: Boolean,
+        wifiRequiredMsg: String
+    ) {
+        if (wifiOnly && !isWifiConnected()) {
+            _lastError.value = wifiRequiredMsg
+            return
+        }
+        val toDownload = surahNumbers.distinct().filter { !isDownloaded(it, reciterId) && !jobs.containsKey(it) }
+        if (toDownload.isEmpty()) return
+        scope.launch {
+            toDownload.chunked(2).forEach { batch ->
+                val batchJobs = batch.map { sNum ->
+                    launch {
+                        downloadSurah(sNum, reciterId, wifiOnly, wifiRequiredMsg)
+                        jobs[sNum]?.join()
+                    }
+                }
+                batchJobs.forEach { it.join() }
+            }
+        }
+    }
+
     fun downloadSurah(
         surahNumber: Int,
         reciterId: String,

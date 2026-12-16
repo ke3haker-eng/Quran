@@ -66,11 +66,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro"
             )
         }
@@ -147,7 +147,11 @@ dependencies {
     // Offline Quran Speech Recognition (Sherpa-ONNX)
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     // Microsoft ONNX Runtime for optional downloadable Quran ASR / Phonetic packs
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    if (file("libs/onnxruntime-android-patched.aar").exists()) {
+        implementation(files("libs/onnxruntime-android-patched.aar"))
+    } else {
+        implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    }
 
     // Media3 ExoPlayer for offline recitation playback with speed & loop controls
     implementation("androidx.media3:media3-exoplayer:1.5.0")

@@ -18,8 +18,11 @@ import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.local.FontPackManager
 import com.qurani.app.data.local.QcfFontPackState
+import com.qurani.app.data.model.HifzErrorPolicy
 import com.qurani.app.data.model.HifzMistakeRecord
+import com.qurani.app.data.model.HifzRangeSegment
 import com.qurani.app.data.model.HifzRangeSession
+import com.qurani.app.data.model.RecitationHistoryRecord
 import com.qurani.app.data.model.MistakeAlert
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.data.model.PageTheme
@@ -75,6 +78,9 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val weakAreas: StateFlow<List<AyahWeakAreaEntity>> = db.ayahWeakAreaDao().observeWeakAreas()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recitationHistory: StateFlow<List<RecitationHistoryRecord>> = settingsStore.recitationHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val bookmarks: StateFlow<List<BookmarkEntity>> = db.bookmarkDao().observeBookmarks()
@@ -150,6 +156,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingMistakeIndex: Int = -1
     private var pendingMistakeHits: Int = 0
     private var pendingMistakeTimeMs: Long = 0L
+    private var pendingMistakeFirstTimeMs: Long = 0L
     private var mistakeAutoHideJob: Job? = null
 
     private val _searchResults = MutableStateFlow<List<Ayah>>(emptyList())
@@ -238,8 +245,15 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 val cfg = settings.value
-                val effectiveLockSurah = cfg.lockSurahNoJump || _isAutoLockedSurah.value
-                val effectiveStrictHifz = cfg.hifzHideMode && cfg.strictHifzMode
+                val curTok = tokens.getOrNull(currentIdx)
+                val isAtSurahBoundary = curTok != null && (
+                    tokens.getOrNull(currentIdx + 1)?.surahNumber != curTok.surahNumber ||
+                        tokens.getOrNull(currentIdx + 2)?.surahNumber != curTok.surahNumber ||
+                        tokens.getOrNull(currentIdx + 3)?.surahNumber != curTok.surahNumber
+                    )
+                val rawLockSurah = cfg.lockSurahNoJump || _isAutoLockedSurah.value
+                val effectiveLockSurah = if (rawLockSurah && cfg.autoAdvanceOnSurahEnd && isAtSurahBoundary) false else rawLockSurah
+                val effectiveStrictHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD
                 val result = matcher.matchStreaming(
                     spokenRaw = spoken,
                     tokens = tokens,
@@ -261,6 +275,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         _hintFirstLetter.value = null
                         pendingMistakeIndex = -1
                         pendingMistakeHits = 0
+                        pendingMistakeFirstTimeMs = 0L
                     }
                 }
                 if (effectiveStrictHifz && result.matchedIndex > maxReachedHifzIndex) {
@@ -285,15 +300,20 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
                 if (result.mistakeAlert != null) {
                     val nowMs = System.currentTimeMillis()
-                    if (pendingMistakeIndex == result.mistakeAlert.wordGlobalIndex && (nowMs - pendingMistakeTimeMs) <= 2400L) {
-                        pendingMistakeHits++
+                    if (pendingMistakeIndex == result.mistakeAlert.wordGlobalIndex && (nowMs - pendingMistakeTimeMs) <= 2600L) {
+                        if (nowMs - pendingMistakeTimeMs >= 320L) {
+                            pendingMistakeHits++
+                            pendingMistakeTimeMs = nowMs
+                        }
                     } else {
                         pendingMistakeIndex = result.mistakeAlert.wordGlobalIndex
                         pendingMistakeHits = 1
+                        pendingMistakeFirstTimeMs = nowMs
+                        pendingMistakeTimeMs = nowMs
                     }
-                    pendingMistakeTimeMs = nowMs
+                    val mistakeHeldMs = nowMs - pendingMistakeFirstTimeMs
 
-                    if (!effectiveStrictHifz && cfg.autoSkipMinorMistakes && pendingMistakeHits >= 3) {
+                    if (!effectiveStrictHifz && cfg.autoSkipMinorMistakes && pendingMistakeHits >= 4 && mistakeHeldMs >= 1100L) {
                         val skipIdx = result.mistakeAlert.wordGlobalIndex.coerceIn(0, tokens.lastIndex)
                         val skipTok = tokens[skipIdx]
                         _activeWordGlobalIndex.value = skipIdx
@@ -309,10 +329,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         _mistakeAlert.value = null
                         pendingMistakeHits = 0
                         pendingMistakeIndex = -1
+                        pendingMistakeFirstTimeMs = 0L
                         if (cfg.followRecitation && skipTok.pageNumber != _currentPageNumber.value) {
                             _currentPageNumber.value = skipTok.pageNumber
                         }
-                    } else if (cfg.errorAlertEnabled && pendingMistakeHits >= 2) {
+                    } else if (cfg.errorAlertEnabled && pendingMistakeHits >= 3 && mistakeHeldMs >= 900L) {
                         _mistakeAlert.value = result.mistakeAlert.copy(isHifzMasked = effectiveStrictHifz)
                         mistakeAutoHideJob?.cancel()
                         mistakeAutoHideJob = viewModelScope.launch {
@@ -358,10 +379,15 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
                     }
                 }
+                val meaningfulMissed = result.missedIndices.filter { mIdx ->
+                    val normLen = tokens.getOrNull(mIdx)?.normalizedText?.length ?: 0
+                    normLen >= 3
+                }.toSet()
+
                 _hifzRangeSession.value?.let { rng ->
                     if (!rng.completed) {
-                        val newRecords = if (result.missedIndices.isNotEmpty()) {
-                            result.missedIndices.mapNotNull { mIdx ->
+                        val newRecords = if (meaningfulMissed.isNotEmpty()) {
+                            meaningfulMissed.mapNotNull { mIdx ->
                                 tokens.getOrNull(mIdx)?.let { tok ->
                                     HifzMistakeRecord(
                                         surahNumber = tok.surahNumber,
@@ -374,20 +400,48 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             }
                         } else emptyList()
-                        val completedNow = result.matchedIndex >= rng.endGlobalWordIndex
-                        _hifzRangeSession.value = rng.copy(
-                            completed = completedNow,
-                            mistakesCount = rng.mistakesCount + result.missedIndices.size,
-                            mistakes = rng.mistakes + newRecords
-                        )
-                        if (completedNow) {
-                            stopRecitation()
+                        val updatedMistakes = rng.mistakes + newRecords
+                        val updatedMistakesCount = rng.mistakesCount + newRecords.size
+                        val reachedEndOfSeg = result.matchedIndex >= rng.endGlobalWordIndex
+                        val nextSegIdx = rng.currentSegmentIndex + 1
+                        if (reachedEndOfSeg && nextSegIdx < rng.segments.size) {
+                            val nextSeg = rng.segments[nextSegIdx]
+                            val nextStartTok = tokens.getOrNull(nextSeg.startGlobalWordIndex)
+                            if (nextStartTok != null) {
+                                _currentPageNumber.value = nextStartTok.pageNumber
+                            }
+                            _activeWordGlobalIndex.value = nextSeg.startGlobalWordIndex
+                            maxReachedHifzIndex = nextSeg.startGlobalWordIndex
+                            _hifzRangeSession.value = rng.copy(
+                                surahNumber = nextSeg.surahNumber,
+                                surahNameAr = nextSeg.surahNameAr,
+                                surahNameEn = nextSeg.surahNameEn,
+                                startAyah = nextSeg.startAyah,
+                                endAyah = nextSeg.endAyah,
+                                startGlobalWordIndex = nextSeg.startGlobalWordIndex,
+                                endGlobalWordIndex = nextSeg.endGlobalWordIndex,
+                                currentSegmentIndex = nextSegIdx,
+                                mistakesCount = updatedMistakesCount,
+                                mistakes = updatedMistakes
+                            )
+                        } else {
+                            val completedNow = reachedEndOfSeg
+                            val updatedSession = rng.copy(
+                                completed = completedNow,
+                                mistakesCount = updatedMistakesCount,
+                                mistakes = updatedMistakes
+                            )
+                            _hifzRangeSession.value = updatedSession
+                            if (completedNow) {
+                                saveSessionToHistory(updatedSession)
+                                stopRecitation()
+                            }
                         }
                     }
                 }
-                if (result.missedIndices.isNotEmpty() && cfg.showMistakes) {
-                    _missedWordIndices.value = _missedWordIndices.value + result.missedIndices
-                    val firstMissed = tokens.getOrNull(result.missedIndices.first())
+                if (meaningfulMissed.isNotEmpty() && cfg.showMistakes) {
+                    _missedWordIndices.value = _missedWordIndices.value + meaningfulMissed
+                    val firstMissed = tokens.getOrNull(meaningfulMissed.first())
                     if (firstMissed != null) {
                         val key = "${firstMissed.surahNumber}:${firstMissed.ayahNumber}"
                         val existingCount = weakAreas.value.firstOrNull { it.ayahKey == key }?.mistakeCount ?: 0
@@ -564,14 +618,118 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun saveSessionToHistory(session: HifzRangeSession) {
+        val total = session.totalWords.coerceAtLeast(1)
+        val accuracy = (((total - session.mistakesCount).coerceAtLeast(0).toFloat() / total.toFloat()) * 100f)
+            .toInt().coerceIn(0, 100)
+        val titleAr = if (session.segments.size > 1) {
+            session.segments.joinToString(" + ") { "${it.surahNameAr} (${it.startAyah}-${it.endAyah})" }
+        } else {
+            "${session.surahNameAr} (${session.startAyah}-${session.endAyah})"
+        }
+        val titleEn = if (session.segments.size > 1) {
+            session.segments.joinToString(" + ") { "${it.surahNameEn} (${it.startAyah}-${it.endAyah})" }
+        } else {
+            "${session.surahNameEn} (${session.startAyah}-${session.endAyah})"
+        }
+        val record = RecitationHistoryRecord(
+            id = System.currentTimeMillis().toString(),
+            timestampMillis = System.currentTimeMillis(),
+            titleAr = titleAr,
+            titleEn = titleEn,
+            totalWords = total,
+            mistakesCount = session.mistakesCount,
+            accuracyPercent = accuracy,
+            mistakes = session.mistakes
+        )
+        viewModelScope.launch {
+            settingsStore.saveRecitationHistoryRecord(record)
+        }
+    }
+
+    fun clearRecitationHistory() {
+        viewModelScope.launch {
+            settingsStore.clearRecitationHistory()
+        }
+    }
+
+    fun startMultiHifzRangeDrill(
+        segmentSpecs: List<Triple<Int, Int, Int>>,
+        maskWords: Boolean = true
+    ) {
+        if (segmentSpecs.isEmpty()) return
+        if (segmentSpecs.size == 1) {
+            val (s, a1, a2) = segmentSpecs.first()
+            startHifzRangeDrill(s, a1, a2, maskWords)
+            return
+        }
+        val builtSegments = segmentSpecs.mapNotNull { (surahNum, sAyah, eAyah) ->
+            val surah = _surahs.value.firstOrNull { it.number == surahNum } ?: return@mapNotNull null
+            val safeStart = sAyah.coerceIn(1, surah.ayahs.size.coerceAtLeast(1))
+            val safeEnd = eAyah.coerceIn(safeStart, surah.ayahs.size.coerceAtLeast(safeStart))
+            val startAyahObj = surah.ayahs.firstOrNull { it.numberInSurah == safeStart } ?: return@mapNotNull null
+            val endAyahObj = surah.ayahs.firstOrNull { it.numberInSurah == safeEnd } ?: startAyahObj
+            val firstIdx = startAyahObj.words.firstOrNull()?.globalIndex ?: -1
+            val lastIdx = endAyahObj.words.lastOrNull()?.globalIndex ?: firstIdx
+            val wordsCount = surah.ayahs.filter { it.numberInSurah in safeStart..safeEnd }.sumOf { it.words.size }.coerceAtLeast(1)
+            HifzRangeSegment(
+                surahNumber = surahNum,
+                surahNameAr = surah.nameAr,
+                surahNameEn = surah.nameEn,
+                startAyah = safeStart,
+                endAyah = safeEnd,
+                startGlobalWordIndex = firstIdx,
+                endGlobalWordIndex = lastIdx,
+                totalWords = wordsCount
+            )
+        }
+        if (builtSegments.isEmpty()) return
+        val first = builtSegments.first()
+        val firstAyahPage = _surahs.value.firstOrNull { it.number == first.surahNumber }
+            ?.ayahs?.firstOrNull { it.numberInSurah == first.startAyah }?.page ?: 1
+        _currentPageNumber.value = firstAyahPage
+        _activeWordGlobalIndex.value = first.startGlobalWordIndex
+        maxReachedHifzIndex = first.startGlobalWordIndex
+        _revealedHifzIndices.value = emptySet()
+        _missedWordIndices.value = emptySet()
+        _mistakeAlert.value = null
+        _hifzRangeSession.value = HifzRangeSession(
+            surahNumber = first.surahNumber,
+            surahNameAr = first.surahNameAr,
+            surahNameEn = first.surahNameEn,
+            startAyah = first.startAyah,
+            endAyah = first.endAyah,
+            startGlobalWordIndex = first.startGlobalWordIndex,
+            endGlobalWordIndex = first.endGlobalWordIndex,
+            totalWords = builtSegments.sumOf { it.totalWords }.coerceAtLeast(1),
+            segments = builtSegments,
+            currentSegmentIndex = 0
+        )
+        updateSettings {
+            it.copy(
+                hifzHideMode = maskWords,
+                lastSurah = first.surahNumber,
+                lastAyah = first.startAyah,
+                lastPage = firstAyahPage
+            )
+        }
+    }
+
     fun repeatHifzRangeDrill() {
         val rng = _hifzRangeSession.value ?: return
-        startHifzRangeDrill(
-            surahNumber = rng.surahNumber,
-            startAyah = rng.startAyah,
-            endAyah = rng.endAyah,
-            maskWords = settings.value.hifzHideMode
-        )
+        if (rng.segments.size > 1) {
+            startMultiHifzRangeDrill(
+                segmentSpecs = rng.segments.map { Triple(it.surahNumber, it.startAyah, it.endAyah) },
+                maskWords = settings.value.hifzHideMode
+            )
+        } else {
+            startHifzRangeDrill(
+                surahNumber = rng.surahNumber,
+                startAyah = rng.startAyah,
+                endAyah = rng.endAyah,
+                maskWords = settings.value.hifzHideMode
+            )
+        }
     }
 
     fun dismissHifzRangeSession() {
@@ -678,6 +836,15 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         audioDownloader.getSurahSizeMb(surahNumber, settings.value.selectedReciterId)
 
     fun getTotalDownloadedAudioMb(): Float = audioDownloader.getTotalDownloadedMb()
+
+    fun downloadMultipleSurahAudio(surahNumbers: List<Int>, wifiRequiredMsg: String) {
+        audioDownloader.downloadMultipleSurahs(
+            surahNumbers = surahNumbers,
+            reciterId = settings.value.selectedReciterId,
+            wifiOnly = settings.value.downloadWifiOnly,
+            wifiRequiredMsg = wifiRequiredMsg
+        )
+    }
 
     fun downloadSurahAudio(surahNumber: Int, wifiRequiredMsg: String) {
         audioDownloader.downloadSurah(

@@ -18,8 +18,10 @@ enum class RecitationPace {
 }
 
 enum class ReadingCursorStyle { GLOW, GLASS }
-enum class MushafFontStyle { UTHMANIC_HAFS, AMIRI_QURAN, MADANI_15_QPC, MADANI_QCF_V2 }
+enum class MushafFontStyle { KFGQPC_HAFS_V30, UTHMANIC_HAFS, AMIRI_QURAN, MADANI_15_QPC, MADANI_QCF_V2 }
 enum class HifzMaskStyle { DOTTED_LINE, SOFT_PILL, FAINT_HINT }
+enum class HifzErrorPolicy { FREE_FLOW, STRICT_HOLD, AUTO_SKIP }
+enum class PageTransitionStyle { BOOK_CURL, DEPTH_FADE, CARD_STACK, SNAPPY_SLIDE, INSTANT }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
 
 data class MistakeAlert(
@@ -40,6 +42,28 @@ data class HifzMistakeRecord(
     val reasonEn: String
 )
 
+data class HifzRangeSegment(
+    val surahNumber: Int,
+    val surahNameAr: String,
+    val surahNameEn: String,
+    val startAyah: Int,
+    val endAyah: Int,
+    val startGlobalWordIndex: Int,
+    val endGlobalWordIndex: Int,
+    val totalWords: Int
+)
+
+data class RecitationHistoryRecord(
+    val id: String,
+    val timestampMillis: Long,
+    val titleAr: String,
+    val titleEn: String,
+    val totalWords: Int,
+    val mistakesCount: Int,
+    val accuracyPercent: Int,
+    val mistakes: List<HifzMistakeRecord> = emptyList()
+)
+
 data class HifzRangeSession(
     val surahNumber: Int,
     val surahNameAr: String,
@@ -51,7 +75,9 @@ data class HifzRangeSession(
     val totalWords: Int,
     val completed: Boolean = false,
     val mistakesCount: Int = 0,
-    val mistakes: List<HifzMistakeRecord> = emptyList()
+    val mistakes: List<HifzMistakeRecord> = emptyList(),
+    val segments: List<HifzRangeSegment> = emptyList(),
+    val currentSegmentIndex: Int = 0
 )
 
 data class WordToken(
@@ -100,7 +126,7 @@ data class RecitationSettings(
     val pageTheme: PageTheme = PageTheme.SEPIA,
     val textTone: TextTone = TextTone.STANDARD,
     val readingMode: ReadingMode = ReadingMode.READING,
-    val fontStyle: MushafFontStyle = MushafFontStyle.UTHMANIC_HAFS,
+    val fontStyle: MushafFontStyle = MushafFontStyle.KFGQPC_HAFS_V30,
     val fitMushaf15Lines: Boolean = true,
     val pinchToZoomEnabled: Boolean = true,
     val arabicSizeSp: Float = 22f,
@@ -110,8 +136,12 @@ data class RecitationSettings(
     val showMistakes: Boolean = true,
     val lockSurahNoJump: Boolean = true,
     val autoLockSurahEnabled: Boolean = true,
+    val autoAdvanceOnSurahEnd: Boolean = true,
     val noiseSuppressionEnabled: Boolean = true,
-    val strictHifzMode: Boolean = true,
+    val strictHifzMode: Boolean = false,
+    val hifzErrorPolicy: HifzErrorPolicy = HifzErrorPolicy.FREE_FLOW,
+    val hifzRevealAnimationEnabled: Boolean = true,
+    val pageTransitionStyle: PageTransitionStyle = PageTransitionStyle.SNAPPY_SLIDE,
     val fastResponseMode: Boolean = true,
     val verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
     val recitationPace: RecitationPace = RecitationPace.BALANCED,

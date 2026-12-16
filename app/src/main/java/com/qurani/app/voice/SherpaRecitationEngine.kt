@@ -266,16 +266,19 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         val maxWindowSamples = (sampleRate * maxWindowSec).toInt()
         val preRollSamples = (sampleRate * 0.32f).toInt()
-        val minDecodeSamples = (sampleRate * 0.28f).toInt()
-        val cadenceMs = when (recitationPace) {
-            RecitationPace.FAST_HADR -> if (fastResponseMode) 190L else 250L
-            RecitationPace.BALANCED -> if (fastResponseMode) 250L else 320L
-            RecitationPace.SLOW_TARTIL -> if (fastResponseMode) 310L else 380L
+        val minDecodeSamples = (sampleRate * 0.16f).toInt()
+        val baseCadenceMs = when (recitationPace) {
+            RecitationPace.FAST_HADR -> 95L
+            RecitationPace.BALANCED -> if (fastResponseMode) 120L else 155L
+            RecitationPace.SLOW_TARTIL -> 185L
         }
+        var adaptiveCadenceMs = baseCadenceMs
+        var prevWordCount = 0
+        var prevWordTimeMs = System.currentTimeMillis()
 
         // Coroutine 1: Continuous non-blocking AudioRecord capture (50ms frames)
         recordingJob = engineScope.launch {
-            val frameShorts = ShortArray(800) // 50ms at 16 kHz
+            val frameShorts = ShortArray(480) // 30ms at 16 kHz for snappy first-word onset
             var silenceFrames = 0
             var speechFrames = 0
             var noiseFloorRms = 0.010f
@@ -296,17 +299,17 @@ class SherpaRecitationEngine(private val context: Context) {
                 }
                 val rms = sqrt(sumSq / read).toFloat()
 
-                val speechThreshold = max(0.012f, noiseFloorRms * 1.95f)
-                val isSpeechFrame = rms >= speechThreshold && peak >= 0.018f
+                val speechThreshold = max(0.008f, noiseFloorRms * 1.65f)
+                val isSpeechFrame = rms >= speechThreshold && peak >= 0.012f
 
                 if (isSpeechFrame) {
                     silenceFrames = 0
                     speechFrames++
-                    hasActiveSpeechForDecode = speechFrames >= 2
+                    hasActiveSpeechForDecode = speechFrames >= 1
                 } else {
                     silenceFrames++
                     noiseFloorRms = (noiseFloorRms * 0.90f + rms * 0.10f).coerceIn(0.005f, 0.028f)
-                    if (speechFrames >= 2 && silenceFrames == 7) {
+                    if (speechFrames >= 1 && silenceFrames == 9) {
                         speechEndedJustNow = true
                     }
                     if (silenceFrames > 10) {
@@ -335,7 +338,7 @@ class SherpaRecitationEngine(private val context: Context) {
         // Coroutine 2: Overlapping sliding-window decoder
         decodeJob = engineScope.launch {
             while (isActive) {
-                delay(cadenceMs)
+                delay(adaptiveCadenceMs)
                 val shouldDecode = hasActiveSpeechForDecode || speechEndedJustNow
                 if (!shouldDecode) continue
 

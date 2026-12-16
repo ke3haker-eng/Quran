@@ -3,6 +3,7 @@ package com.qurani.app.data.local
 import com.qurani.app.data.model.MistakeAlert
 import com.qurani.app.data.model.VerificationLevel
 import com.qurani.app.data.model.WordToken
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -125,12 +126,12 @@ class WordMatcher(
         val currentAyah = tokens[safeCurrent].ayahNumber
         val effectiveLookahead = when {
             strictHifzMode -> 1
-            stayInAyahContext -> 2
-            else -> lookaheadWindow
+            stayInAyahContext -> 8
+            else -> max(lookaheadWindow, 12)
         }
         val windowEnd = min(tokens.lastIndex, safeCurrent + effectiveLookahead)
         val nearEnd = min(windowEnd, if (stayInAyahContext) safeCurrent + 1 else safeCurrent + 2)
-        val forwardSpoken = spokenWords.takeLast(min(6, spokenWords.size))
+        val forwardSpoken = spokenWords.takeLast(min(10, spokenWords.size))
 
         // 1a-forward. Sequential forward word-by-word walk from safeCurrent + 1
         // Captures rapid multi-word speech (2..5 words) step-by-step without marking intermediate words missed.
@@ -168,13 +169,14 @@ class WordMatcher(
             }
         }
 
-        // 1b-confirmed. 2-word phrase confirmation across lookahead (+2..+6) before single-word fallback
-        if (!strictHifzMode && !stayInAyahContext && windowEnd >= safeCurrent + 2 && forwardSpoken.size >= 2) {
+        // 1b-confirmed. 2-word phrase confirmation across lookahead (+2..+12) so fast/very-fast reading never stalls
+        if (!strictHifzMode && windowEnd >= safeCurrent + 2 && forwardSpoken.size >= 2) {
             val tail2 = forwardSpoken.takeLast(2)
             for (i in (safeCurrent + 2)..windowEnd) {
                 val prevTok = tokens[i - 1]
                 val currTok = tokens[i]
                 if (lockSurahNoJump && (prevTok.surahNumber != currentSurah || currTok.surahNumber != currentSurah)) continue
+                if (stayInAyahContext && (prevTok.surahNumber != currentSurah || prevTok.ayahNumber != currentAyah || currTok.surahNumber != currentSurah || currTok.ayahNumber != currentAyah)) continue
                 if (isWordMatch(tail2[0], prevTok.normalizedText, effectiveThreshold, verificationLevel) &&
                     isWordMatch(tail2[1], currTok.normalizedText, effectiveThreshold, verificationLevel)
                 ) {
@@ -451,13 +453,31 @@ class WordMatcher(
             }
         }
 
-        // 4. Emit non-intrusive MistakeAlert when locked in Surah and reciter spoke a real unmatched word
+        // 4. Emit non-intrusive MistakeAlert only when reciter clearly spoke a different word (never lingering/partial)
         val expectedIdx = (safeCurrent + 1).coerceAtMost(tokens.lastIndex)
         val expectedTok = tokens[expectedIdx]
+        val currentTok = tokens.getOrNull(safeCurrent)
+        val prevTok = tokens.getOrNull(safeCurrent - 1)
+        val next2Tok = tokens.getOrNull(safeCurrent + 2)
         val latestSpoken = spokenWords.lastOrNull() ?: ""
-        val isPartialPrefix = latestSpoken.length >= 2 &&
-            (expectedTok.normalizedText.startsWith(latestSpoken) || similarity(latestSpoken, expectedTok.normalizedText) >= 0.45f)
-        val mistake = if ((lockSurahNoJump || strictHifzMode) && latestSpoken.length >= 3 && !isPartialPrefix && expectedTok.surahNumber == currentSurah) {
+        val isPartialOrPrefix = latestSpoken.length >= 2 && (
+            expectedTok.normalizedText.startsWith(latestSpoken) ||
+                latestSpoken.startsWith(expectedTok.normalizedText) ||
+                similarity(latestSpoken, expectedTok.normalizedText) >= 0.42f
+            )
+        val isLingeringCurrentOrPrev = (currentTok != null && (
+            isWordMatch(latestSpoken, currentTok.normalizedText, 0.78f, VerificationLevel.BALANCED) ||
+                (latestSpoken.length >= 4 && currentTok.normalizedText.endsWith(latestSpoken))
+            )) || (prevTok != null && isWordMatch(latestSpoken, prevTok.normalizedText, 0.78f, VerificationLevel.BALANCED))
+        val isNextWordAhead = next2Tok != null && isWordMatch(latestSpoken, next2Tok.normalizedText, 0.78f, VerificationLevel.BALANCED)
+        val mistake = if (
+            (lockSurahNoJump || strictHifzMode) &&
+            latestSpoken.length >= 3 &&
+            !isPartialOrPrefix &&
+            !isLingeringCurrentOrPrev &&
+            !isNextWordAhead &&
+            expectedTok.surahNumber == currentSurah
+        ) {
             MistakeAlert(
                 expectedWord = expectedTok.originalText,
                 spokenWord = latestSpoken,
@@ -489,11 +509,22 @@ class WordMatcher(
             (spoken == "الرحمن" && expected == "الرحمن")
         ) return true
 
-        if (spoken.length >= 3 && expected.length >= 3) {
+        // Strictly distinguish similar-looking particles/words like (إن) vs (إنما) vs (وإنما)
+        if ((spoken == "ان" && expected.contains("ما")) || (expected == "ان" && spoken.contains("ما"))) {
+            return false
+        }
+        if (verificationLevel != VerificationLevel.LENIENT_WORDS &&
+            (spoken.startsWith('و') != expected.startsWith('و')) &&
+            ((spoken.length > 2 && spoken.drop(1) == expected) || (expected.length > 2 && expected.drop(1) == spoken))
+        ) {
+            return false
+        }
+
+        if (spoken.length >= 3 && expected.length >= 3 && abs(spoken.length - expected.length) <= 1) {
             if (expected.contains(spoken) || spoken.contains(expected)) {
                 val ratio = min(spoken.length, expected.length).toFloat() /
                     max(spoken.length, expected.length).toFloat()
-                if (ratio >= 0.65f) return true
+                if (ratio >= 0.80f) return true
             }
         }
 

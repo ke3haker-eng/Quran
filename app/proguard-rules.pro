@@ -1,3 +1,7 @@
+# Disable R8 bytecode optimization/outlining to prevent Dalvik VerifyError on large Compose lambdas
+-dontoptimize
+-keepattributes SourceFile,LineNumberTable
+
 # Keep Sherpa-ONNX JNI & Kotlin classes
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**

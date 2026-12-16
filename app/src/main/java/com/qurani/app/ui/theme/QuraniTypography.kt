@@ -8,21 +8,24 @@ import androidx.compose.ui.text.font.FontFamily
 import com.qurani.app.data.model.MushafFontStyle
 
 object QuraniFonts {
+    private var kfgqpcHafsV30Family: FontFamily? = null
     private var uthmanicFamily: FontFamily? = null
     private var amiriFamily: FontFamily? = null
+    private var madaniQuranFamily: FontFamily? = null
     private var uiArabicFamily: FontFamily? = null
     private val qcfPageCache = ConcurrentHashMap<Int, FontFamily>()
 
     fun mushaf(
         context: Context,
-        style: MushafFontStyle = MushafFontStyle.UTHMANIC_HAFS,
+        style: MushafFontStyle = MushafFontStyle.KFGQPC_HAFS_V30,
         pageNumber: Int = 1
     ): FontFamily {
         return when (style) {
+            MushafFontStyle.KFGQPC_HAFS_V30 -> kfgqpcHafsV30(context)
             MushafFontStyle.UTHMANIC_HAFS -> uthmanic(context)
             MushafFontStyle.AMIRI_QURAN -> amiriQuran(context)
             MushafFontStyle.MADANI_15_QPC -> uthmanic(context)
-            MushafFontStyle.MADANI_QCF_V2 -> qcfPageFont(context, pageNumber)
+            MushafFontStyle.MADANI_QCF_V2 -> madaniQuran(context)
         }
     }
 
@@ -43,12 +46,13 @@ object QuraniFonts {
         return uthmanic(context)
     }
 
-    fun mushafTypeface(context: Context, style: MushafFontStyle = MushafFontStyle.UTHMANIC_HAFS): Typeface {
+    fun mushafTypeface(context: Context, style: MushafFontStyle = MushafFontStyle.KFGQPC_HAFS_V30): Typeface {
         val assetPath = when (style) {
+            MushafFontStyle.KFGQPC_HAFS_V30 -> "fonts/kfgqpc_hafs_v30.ttf"
             MushafFontStyle.UTHMANIC_HAFS -> "fonts/uthmanic_hafs.ttf"
             MushafFontStyle.AMIRI_QURAN -> "fonts/amiri_quran.ttf"
             MushafFontStyle.MADANI_15_QPC -> "fonts/uthmanic_hafs.ttf"
-            MushafFontStyle.MADANI_QCF_V2 -> "fonts/uthmanic_hafs.ttf"
+            MushafFontStyle.MADANI_QCF_V2 -> "fonts/madani_quran.ttf"
         }
         return runCatching {
             Typeface.createFromAsset(context.assets, assetPath)
@@ -59,6 +63,16 @@ object QuraniFonts {
         }
     }
 
+    fun kfgqpcHafsV30(context: Context): FontFamily {
+        kfgqpcHafsV30Family?.let { return it }
+        val loaded = runCatching {
+            val tf = Typeface.createFromAsset(context.assets, "fonts/kfgqpc_hafs_v30.ttf")
+            FontFamily(tf)
+        }.getOrElse { uthmanic(context) }
+        kfgqpcHafsV30Family = loaded
+        return loaded
+    }
+
     fun uthmanic(context: Context): FontFamily {
         uthmanicFamily?.let { return it }
         val loaded = runCatching {
@@ -66,6 +80,16 @@ object QuraniFonts {
             FontFamily(tf)
         }.getOrElse { amiriQuran(context) }
         uthmanicFamily = loaded
+        return loaded
+    }
+
+    fun madaniQuran(context: Context): FontFamily {
+        madaniQuranFamily?.let { return it }
+        val loaded = runCatching {
+            val tf = Typeface.createFromAsset(context.assets, "fonts/madani_quran.ttf")
+            FontFamily(tf)
+        }.getOrElse { uthmanic(context) }
+        madaniQuranFamily = loaded
         return loaded
     }
 
