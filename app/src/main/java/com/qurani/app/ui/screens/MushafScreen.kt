@@ -2839,10 +2839,20 @@ private fun JustifiedMushafCanvasBlock(
                         )
                     )
                 }
-                val markerText = "\u06DD${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}"
+                val digitsText = ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)
+                val rosettePx = with(density) { (effectiveArabicSize * 1.18f).sp.toPx() }
+                val digitSizeFactor = when {
+                    digitsText.length >= 3 -> 0.44f
+                    digitsText.length == 2 -> 0.50f
+                    else -> 0.56f
+                }
                 val markerRes = textMeasurer.measure(
-                    text = AnnotatedString(markerText),
-                    style = markerStyle,
+                    text = AnnotatedString(digitsText),
+                    style = baseStyle.copy(
+                        fontSize = (effectiveArabicSize * digitSizeFactor).sp,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold
+                    ),
                     softWrap = false,
                     maxLines = 1,
                     constraints = Constraints(maxWidth = Int.MAX_VALUE)
@@ -2853,8 +2863,8 @@ private fun JustifiedMushafCanvasBlock(
                         globalIndex = -1,
                         ayah = ayah,
                         measured = markerRes,
-                        width = markerRes.size.width.toFloat(),
-                        height = markerRes.size.height.toFloat(),
+                        width = maxOf(rosettePx, markerRes.size.width.toFloat() + with(density) { 8.dp.toPx() }),
+                        height = rosettePx,
                         isMarked = ayahTag in bookmarkedKeys || ayahTag in notedKeys
                     )
                 )
@@ -2992,8 +3002,8 @@ private fun JustifiedMushafCanvasBlock(
         ) {
             val radius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
 
-            // 1. Active word cursor behind text
-            if (animBoxAlpha > 0.02f && animRight > animLeft && animBottom > animTop) {
+            // 1. Active word cursor behind visible text (when not in Hifz hide mode)
+            if (!settings.hifzHideMode && animBoxAlpha > 0.02f && animRight > animLeft && animBottom > animTop) {
                 val fillAlpha = (if (settings.cursorStyle == ReadingCursorStyle.GLOW) 0.20f else 0.13f) * animBoxAlpha
                 val strokeAlpha = 0.50f * animBoxAlpha
                 drawRoundRect(
@@ -3011,7 +3021,7 @@ private fun JustifiedMushafCanvasBlock(
                 )
             }
 
-            // 2. Render justified words & integrated ayah ornaments
+            // 2. Render justified words & centered ayah rosettes
             for (p in placedTokens) {
                 val ayahDimmed = settings.spotlightMode && activeAyahKey != null &&
                     activeAyahKey != (p.token.ayah.surahNumber to p.token.ayah.numberInSurah)
@@ -3023,12 +3033,35 @@ private fun JustifiedMushafCanvasBlock(
                         alpha = if (ayahDimmed) 0.28f else 1f
                     )
                 } else {
-                    val markerColor = if (p.token.isMarked) Color(0xFFD4AF37) else themeColors.accent
+                    val rosetteColor = if (p.token.isMarked) Color(0xFFD4AF37) else themeColors.accent
+                    val rAlpha = if (ayahDimmed) 0.30f else 0.92f
+                    val cx = p.x + p.token.width / 2f
+                    val cy = p.lineTop + (p.lineBot - p.lineTop) / 2f
+                    val minDim = minOf(p.token.width, p.token.height)
+                    val rOuter = minDim * 0.44f
+                    val rInner = minDim * 0.32f
+                    val rosettePath = Path()
+                    val points = 16
+                    for (ptIdx in 0 until points) {
+                        val angle = ptIdx * 2.0 * Math.PI / points
+                        val r = if (ptIdx % 2 == 0) rOuter else rInner
+                        val px = cx + (r * cos(angle)).toFloat()
+                        val py = cy + (r * sin(angle)).toFloat()
+                        if (ptIdx == 0) rosettePath.moveTo(px, py) else rosettePath.lineTo(px, py)
+                    }
+                    rosettePath.close()
+                    drawPath(path = rosettePath, color = rosetteColor.copy(alpha = 0.16f * rAlpha))
+                    drawPath(
+                        path = rosettePath,
+                        color = rosetteColor.copy(alpha = rAlpha),
+                        style = Stroke(width = 1.35.dp.toPx())
+                    )
+                    val numX = cx - p.token.measured.size.width / 2f
+                    val numY = cy - p.token.measured.size.height / 2f
                     drawText(
                         textLayoutResult = p.token.measured,
-                        color = markerColor,
-                        topLeft = Offset(p.x, p.y),
-                        alpha = if (ayahDimmed) 0.25f else 1f
+                        color = themeColors.textPrimary.copy(alpha = rAlpha),
+                        topLeft = Offset(numX, numY)
                     )
                 }
             }
@@ -3138,6 +3171,25 @@ private fun JustifiedMushafCanvasBlock(
                         )
                     }
                 }
+            }
+
+            // 5. In Hifz hide mode, draw the active word cursor ON TOP of the mask so the next word is clearly indicated
+            if (settings.hifzHideMode && animBoxAlpha > 0.02f && animRight > animLeft && animBottom > animTop) {
+                val fillAlpha = 0.24f * animBoxAlpha
+                val strokeAlpha = 0.85f * animBoxAlpha
+                drawRoundRect(
+                    color = themeColors.accent.copy(alpha = fillAlpha),
+                    topLeft = Offset(animLeft, animTop),
+                    size = Size(animRight - animLeft, animBottom - animTop),
+                    cornerRadius = radius
+                )
+                drawRoundRect(
+                    color = themeColors.accent.copy(alpha = strokeAlpha),
+                    topLeft = Offset(animLeft, animTop),
+                    size = Size(animRight - animLeft, animBottom - animTop),
+                    cornerRadius = radius,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
             }
         }
     }
