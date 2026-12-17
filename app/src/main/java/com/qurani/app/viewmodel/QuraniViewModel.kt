@@ -268,7 +268,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 val effectiveLockSurah = if (rawLockSurah && cfg.autoAdvanceOnSurahEnd && isAtSurahBoundary) false else rawLockSurah
                 val effectiveStrictHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD
                 val effectiveAccurateHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.ACCURATE_COUNT
-                val effectiveVerification = if (effectiveAccurateHifz) VerificationLevel.STRICT_TAJWEED else cfg.verificationLevel
+                val effectiveVerification = cfg.verificationLevel
                 val effectiveStayInAyah = when (cfg.wordTrackingMode) {
                     WordTrackingMode.WORD_BY_WORD -> true
                     WordTrackingMode.FORWARD_PRIORITY -> cfg.stayInAyahContext

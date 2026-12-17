@@ -158,7 +158,7 @@ data class RecitationSettings(
     val keepScreenOn: Boolean = true,
     val arabicPageHeadings: Boolean = true,
     val autoScrollEnabled: Boolean = true,
-    val trackingSensitivity: Float = 0.80f,
+    val trackingSensitivity: Float = 0.62f,
     val scrollSpeed: Float = 1.0f,
     val audioSpeed: Float = 1.0f,
     val audioLoop: Boolean = false,

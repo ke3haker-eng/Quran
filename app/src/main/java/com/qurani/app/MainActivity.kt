@@ -68,7 +68,19 @@ import com.qurani.app.ui.screens.MushafScreen
 import com.qurani.app.ui.screens.PracticeScreen
 import com.qurani.app.ui.screens.ProfileScreen
 import com.qurani.app.ui.screens.ScoresScreen
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import com.qurani.app.data.remote.AppUpdateChecker
+import com.qurani.app.data.remote.AppUpdateInfo
+import com.qurani.app.prayer.FridayKahfWorker
+import com.qurani.app.prayer.PrayerMonthlySyncWorker
+import com.qurani.app.prayer.PrayerNotificationHelper
+import com.qurani.app.ui.screens.AppUpdateDialog
+import com.qurani.app.ui.screens.PrayerTimesScreen
 import com.qurani.app.ui.screens.SplashScreen
+import kotlinx.coroutines.launch
 import com.qurani.app.ui.theme.QuraniFonts
 import com.qurani.app.viewmodel.QuraniViewModel
 
@@ -101,6 +113,25 @@ class MainActivity : ComponentActivity() {
             var selectedTab by rememberSaveable { mutableIntStateOf(1) }
             var showMicPrompt by remember { mutableStateOf(false) }
             var mushafControlsVisible by remember { mutableStateOf(true) }
+            var showPrayerTimes by rememberSaveable { mutableStateOf(false) }
+            var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+            val uiScope = rememberCoroutineScope()
+
+            LaunchedEffect(Unit) {
+                PrayerMonthlySyncWorker.schedule(this@MainActivity)
+                FridayKahfWorker.syncSchedule(this@MainActivity)
+                PrayerNotificationHelper.showOrUpdateDailyNotification(this@MainActivity)
+                PrayerNotificationHelper.scheduleNextPrePrayerAlarm(this@MainActivity)
+                val openSurah = intent?.getIntExtra(FridayKahfWorker.EXTRA_OPEN_SURAH, -1) ?: -1
+                if (openSurah in 1..114) {
+                    vm.jumpToSurah(openSurah)
+                    selectedTab = 1
+                }
+                val info = AppUpdateChecker.checkForUpdate(this@MainActivity, forceManual = false)
+                if (info != null) {
+                    availableUpdate = info
+                }
+            }
 
             LaunchedEffect(selectedTab, mushafControlsVisible) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -188,7 +219,22 @@ class MainActivity : ComponentActivity() {
                                     onLanguageChange = vm::setLanguage,
                                     onDailyReminderChange = vm::setDailyReminder,
                                     onNameChange = { name -> vm.updateSettings { it.copy(userName = name) } },
-                                    onResetDefaults = vm::resetSettingsToDefaults
+                                    onResetDefaults = vm::resetSettingsToDefaults,
+                                    onOpenPrayerTimes = { showPrayerTimes = true },
+                                    onCheckUpdates = {
+                                        uiScope.launch {
+                                            val info = AppUpdateChecker.checkForUpdate(this@MainActivity, forceManual = true)
+                                            if (info != null) {
+                                                availableUpdate = info
+                                            } else {
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "أنت تستخدم أحدث إصدار حالياً (v${BuildConfig.VERSION_NAME})",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
                                 )
                             }
 
@@ -215,6 +261,31 @@ class MainActivity : ComponentActivity() {
                                     isDark = themeColors.isDark,
                                     isCompact = isLandscape,
                                     onSelectTab = { selectedTab = it }
+                                )
+                            }
+
+                            if (showPrayerTimes) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    PrayerTimesScreen(
+                                        themeColors = themeColors,
+                                        onBack = { showPrayerTimes = false }
+                                    )
+                                }
+                            }
+
+                            availableUpdate?.let { info ->
+                                AppUpdateDialog(
+                                    updateInfo = info,
+                                    isForced = BuildConfig.VERSION_CODE < info.minSupportedVersionCode,
+                                    onDismiss = {
+                                        AppUpdateChecker.dismissVersion(this@MainActivity, info.latestVersionCode)
+                                        availableUpdate = null
+                                    },
+                                    onDownloadClick = { url ->
+                                        runCatching {
+                                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                    }
                                 )
                             }
 

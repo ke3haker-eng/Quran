@@ -4180,7 +4180,7 @@ private fun DisplayAndRecitationSheet(
                 onValueChange = { v -> onUpdateSettings { it.copy(trackingSensitivity = v) } }
             )
             Text(
-                text = if (isAr) "رفعها أو خفضها كثيراً قد يسبب قفزات أو توقف التتبع. القيمة الموصى بها: 80%." else "Setting this too high or low may cause jumps or stalls. Recommended: 80%.",
+                text = if (isAr) "رفعها أو خفضها كثيراً قد يسبب قفزات أو توقف التتبع. القيمة الموصى بها: 62%." else "Setting this too high or low may cause jumps or stalls. Recommended: 62%.",
                 color = Color(0xFFB45309),
                 fontSize = 11.sp,
                 fontFamily = QuraniFonts.uiArabic(context),

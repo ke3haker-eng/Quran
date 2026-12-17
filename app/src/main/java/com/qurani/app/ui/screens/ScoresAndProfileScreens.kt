@@ -150,7 +150,9 @@ fun ProfileScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onDailyReminderChange: (Boolean) -> Unit,
     onNameChange: (String) -> Unit,
-    onResetDefaults: () -> Unit
+    onResetDefaults: () -> Unit,
+    onOpenPrayerTimes: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var nameInput by remember(settings.userName) { mutableStateOf(settings.userName) }
@@ -336,6 +338,84 @@ fun ProfileScreen(
 
 
         // About Developer Card ("من نحن") styled after Mafia's developer sheet in Qurani emerald/white theme
+        Surface(
+            color = themeColors.surfaceElevated,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Color(0xFF0F6A4A).copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .clickable { onOpenPrayerTimes() }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "مواعيد الصلاة والأذان",
+                        color = themeColors.textPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    Text(
+                        text = "جدول شهري أوفلاين • إشعار موحّد • تنبيه مخصص",
+                        color = themeColors.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                Text(
+                    text = "فتح",
+                    color = Color(0xFF0F6A4A),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            }
+        }
+        Surface(
+            color = themeColors.surfaceElevated,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(18.dp))
+                .clickable { onCheckUpdates() }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "فحص التحديثات الجديدة",
+                        color = themeColors.textPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    Text(
+                        text = "الإصدار الحالي: v${com.qurani.app.BuildConfig.VERSION_NAME}",
+                        color = themeColors.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                Text(
+                    text = "فحص",
+                    color = Color(0xFF0F6A4A),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            }
+        }
         AboutDeveloperCard(themeColors = themeColors, strings = strings)
 
         // Reset to Default Settings Card

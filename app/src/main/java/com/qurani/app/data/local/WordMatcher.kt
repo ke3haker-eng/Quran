@@ -119,7 +119,7 @@ class WordMatcher(
         val effectiveThreshold = when (verificationLevel) {
             VerificationLevel.LENIENT_WORDS -> (sensitivityThreshold - 0.12f).coerceIn(0.45f, 0.72f)
             VerificationLevel.BALANCED -> sensitivityThreshold
-            VerificationLevel.STRICT_TAJWEED -> (sensitivityThreshold + 0.12f).coerceIn(0.68f, 0.85f)
+            VerificationLevel.STRICT_TAJWEED -> (sensitivityThreshold + 0.08f).coerceIn(0.62f, 0.78f)
         }
 
         val safeCurrent = currentIndex.coerceIn(0, tokens.lastIndex)
