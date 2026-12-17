@@ -276,7 +276,8 @@ fun PrayerTimesScreen(
                     PrayerMonthlySyncWorker.schedule(context)
                     Toast.makeText(context, "تم تحديث جدول الشهر بنجاح", Toast.LENGTH_SHORT).show()
                 } else {
-                    syncError = "تعذر التحديث الآن — تأكد من الاتصال بالإنترنت"
+                    val reason = res.exceptionOrNull()?.message?.take(60) ?: "خطأ غير معروف"
+                    syncError = "تعذر التحديث الآن ($reason)"
                 }
             }
         }

@@ -67,7 +67,9 @@ data class PresetCity(
     val labelAr: String,
     val city: String,
     val country: String,
-    val defaultMethod: Int
+    val defaultMethod: Int,
+    val latitude: Double,
+    val longitude: Double
 )
 
 object PrayerTimesManager {
@@ -78,26 +80,26 @@ object PrayerTimesManager {
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
 
     val PRESET_CITIES: List<PresetCity> = listOf(
-        PresetCity("دير البلح، فلسطين", "Deir al-Balah", "Palestine", 3),
-        PresetCity("غزة، فلسطين", "Gaza", "Palestine", 3),
-        PresetCity("القدس، فلسطين", "Jerusalem", "Palestine", 3),
-        PresetCity("رام الله، فلسطين", "Ramallah", "Palestine", 3),
-        PresetCity("نابلس، فلسطين", "Nablus", "Palestine", 3),
-        PresetCity("الخليل، فلسطين", "Hebron", "Palestine", 3),
-        PresetCity("عمّان، الأردن", "Amman", "Jordan", 3),
-        PresetCity("القاهرة، مصر", "Cairo", "Egypt", 5),
-        PresetCity("مكة المكرمة، السعودية", "Makkah", "Saudi Arabia", 4),
-        PresetCity("المدينة المنورة، السعودية", "Madinah", "Saudi Arabia", 4),
-        PresetCity("الرياض، السعودية", "Riyadh", "Saudi Arabia", 4),
-        PresetCity("دبي، الإمارات", "Dubai", "United Arab Emirates", 4),
-        PresetCity("الكويت، الكويت", "Kuwait City", "Kuwait", 3),
-        PresetCity("الدوحة، قطر", "Doha", "Qatar", 4),
-        PresetCity("بغداد، العراق", "Baghdad", "Iraq", 3),
-        PresetCity("دمشق، سوريا", "Damascus", "Syria", 3),
-        PresetCity("إسطنبول، تركيا", "Istanbul", "Turkey", 3),
-        PresetCity("الجزائر، الجزائر", "Algiers", "Algeria", 3),
-        PresetCity("الرباط، المغرب", "Rabat", "Morocco", 3),
-        PresetCity("تونس، تونس", "Tunis", "Tunisia", 3)
+        PresetCity("دير البلح، فلسطين", "Deir al-Balah", "Palestine", 3, 31.4170, 34.3510),
+        PresetCity("غزة، فلسطين", "Gaza", "Palestine", 3, 31.5017, 34.4668),
+        PresetCity("القدس، فلسطين", "Jerusalem", "Palestine", 3, 31.7683, 35.2137),
+        PresetCity("رام الله، فلسطين", "Ramallah", "Palestine", 3, 31.9038, 35.2034),
+        PresetCity("نابلس، فلسطين", "Nablus", "Palestine", 3, 32.2211, 35.2544),
+        PresetCity("الخليل، فلسطين", "Hebron", "Palestine", 3, 31.5326, 35.0998),
+        PresetCity("عمّان، الأردن", "Amman", "Jordan", 3, 31.9454, 35.9284),
+        PresetCity("القاهرة، مصر", "Cairo", "Egypt", 5, 30.0444, 31.2357),
+        PresetCity("مكة المكرمة، السعودية", "Makkah", "Saudi Arabia", 4, 21.4225, 39.8262),
+        PresetCity("المدينة المنورة، السعودية", "Madinah", "Saudi Arabia", 4, 24.5247, 39.5692),
+        PresetCity("الرياض، السعودية", "Riyadh", "Saudi Arabia", 4, 24.7136, 46.6753),
+        PresetCity("دبي، الإمارات", "Dubai", "United Arab Emirates", 4, 25.2048, 55.2708),
+        PresetCity("الكويت، الكويت", "Kuwait City", "Kuwait", 3, 29.3759, 47.9774),
+        PresetCity("الدوحة، قطر", "Doha", "Qatar", 4, 25.2854, 51.5310),
+        PresetCity("بغداد، العراق", "Baghdad", "Iraq", 3, 33.3152, 44.3661),
+        PresetCity("دمشق، سوريا", "Damascus", "Syria", 3, 33.5138, 36.2765),
+        PresetCity("إسطنبول، تركيا", "Istanbul", "Turkey", 3, 41.0082, 28.9784),
+        PresetCity("الجزائر، الجزائر", "Algiers", "Algeria", 3, 36.7538, 3.0588),
+        PresetCity("الرباط، المغرب", "Rabat", "Morocco", 3, 34.0209, -6.8416),
+        PresetCity("تونس، تونس", "Tunis", "Tunisia", 3, 36.8065, 10.1815)
     )
 
     val CALCULATION_METHODS: List<Pair<Int, String>> = listOf(
@@ -218,28 +220,54 @@ object PrayerTimesManager {
         val month = cal.get(Calendar.MONTH) + 1
         val ym = String.format(Locale.US, "%04d-%02d", year, month)
 
+        val preset = PRESET_CITIES.firstOrNull {
+            it.city.equals(config.city, ignoreCase = true)
+        } ?: PRESET_CITIES.first()
+
         val encodedCity = URLEncoder.encode(config.city, "UTF-8")
         val encodedCountry = URLEncoder.encode(config.country, "UTF-8")
-        val urlStr = "https://api.aladhan.com/v1/calendarByCity/$year/$month" +
-            "?city=$encodedCity&country=$encodedCountry" +
-            "&method=${config.calculationMethod}&school=${config.asrSchool}"
+        val urlsToTry = listOf(
+            "https://api.aladhan.com/v1/calendar/$year/$month" +
+                "?latitude=${preset.latitude}&longitude=${preset.longitude}" +
+                "&method=${config.calculationMethod}&school=${config.asrSchool}",
+            "https://api.aladhan.com/v1/calendarByCity/$year/$month" +
+                "?city=$encodedCity&country=$encodedCountry" +
+                "&method=${config.calculationMethod}&school=${config.asrSchool}"
+        )
 
-        val conn = try {
-            (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 7000
-                readTimeout = 7000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/json")
+        var fetchedBody: String? = null
+        var lastError: Exception? = null
+        for (urlStr in urlsToTry) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12000
+                    readTimeout = 12000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "QuraniAndroid/5.2 (Android)")
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    fetchedBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    break
+                } else {
+                    lastError = IllegalStateException("HTTP $code")
+                }
+            } catch (e: Exception) {
+                lastError = e
+            } finally {
+                conn?.disconnect()
             }
-        } catch (e: Exception) {
-            return@withContext Result.failure(e)
+        }
+
+        if (fetchedBody == null) {
+            return@withContext Result.failure(lastError ?: IllegalStateException("Network error"))
         }
 
         try {
-            if (conn.responseCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("HTTP ${conn.responseCode}"))
-            }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val body = fetchedBody
             val root = JSONObject(body)
             val data = root.getJSONArray("data")
             val days = ArrayList<PrayerDay>(data.length())
@@ -317,8 +345,6 @@ object PrayerTimesManager {
             Result.success(days)
         } catch (e: Exception) {
             Result.failure(e)
-        } finally {
-            conn.disconnect()
         }
     }
 
