@@ -252,6 +252,7 @@ interface AppStrings {
     val hifzSpokenLabel: String
     val hifzReasonLabel: String
     val hifzPolicyFreeFlow: String
+    val hifzPolicyAccurate: String
     val hifzRevealAnimLabel: String
     val hifzRevealAnimDesc: String
     val pageTransitionLabel: String
@@ -526,6 +527,7 @@ private object ArabicStrings : AppStrings {
     override val hifzSpokenLabel = "المسموع"
     override val hifzReasonLabel = "السبب"
     override val hifzPolicyFreeFlow = "حر (بدون تقييد)"
+    override val hifzPolicyAccurate = "دقيق (احتساب الأخطاء)"
     override val hifzRevealAnimLabel = "تأثير ظهور الكلمات في التسميع"
     override val hifzRevealAnimDesc = "ظهور ناعم ومريح للكلمات عند نطقها في التسميع الغيبي"
     override val pageTransitionLabel = "تأثير تقليب الصفحات"
@@ -800,6 +802,7 @@ private object EnglishStrings : AppStrings {
     override val hifzSpokenLabel = "Heard"
     override val hifzReasonLabel = "Reason"
     override val hifzPolicyFreeFlow = "Free (No Hold)"
+    override val hifzPolicyAccurate = "Accurate (Count Errors)"
     override val hifzRevealAnimLabel = "Word Reveal Animation"
     override val hifzRevealAnimDesc = "Soft, comfortable fade-in glow when revealing recited words"
     override val pageTransitionLabel = "Page Turn Effect"

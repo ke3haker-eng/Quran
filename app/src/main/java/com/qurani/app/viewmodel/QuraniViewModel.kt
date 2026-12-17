@@ -19,6 +19,8 @@ import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.local.FontPackManager
 import com.qurani.app.data.local.QcfFontPackState
 import com.qurani.app.data.model.HifzErrorPolicy
+import com.qurani.app.data.model.VerificationLevel
+import com.qurani.app.data.model.WordTrackingMode
 import com.qurani.app.data.model.HifzMistakeRecord
 import com.qurani.app.data.model.HifzRangeSegment
 import com.qurani.app.data.model.HifzRangeSession
@@ -208,10 +210,21 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         val distinctSurahs = activeCandidates.map { it.surahNumber }.distinct()
                         if (qWords.size >= 4 && distinctSurahs.size == 1 && activeCandidates.isNotEmpty()) {
                             val targetAyah = activeCandidates.first()
+                            val firstWordIdx = targetAyah.words.firstOrNull()?.globalIndex ?: -1
                             _currentPageNumber.value = targetAyah.page
-                            targetAyah.words.lastOrNull()?.let { w ->
-                                _activeWordGlobalIndex.value = w.globalIndex
+                            if (firstWordIdx >= 0) {
+                                _activeWordGlobalIndex.value = firstWordIdx
+                                maxReachedHifzIndex = firstWordIdx
+                                if (settings.value.hifzHideMode) {
+                                    _revealedHifzIndices.value = (0 until firstWordIdx).toSet()
+                                }
                             }
+                            pendingMistakeIndex = -1
+                            pendingMistakeHits = 0
+                            pendingMistakeFirstTimeMs = 0L
+                            pendingMistakeTimeMs = 0L
+                            _mistakeAlert.value = null
+                            _lastHeardText.value = ""
                             _isVoiceSearchMode.value = false
                             _voiceSearchResults.value = emptyList()
                             _voiceSearchQuery.value = ""
@@ -254,6 +267,18 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 val rawLockSurah = cfg.lockSurahNoJump || _isAutoLockedSurah.value
                 val effectiveLockSurah = if (rawLockSurah && cfg.autoAdvanceOnSurahEnd && isAtSurahBoundary) false else rawLockSurah
                 val effectiveStrictHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD
+                val effectiveAccurateHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.ACCURATE_COUNT
+                val effectiveVerification = if (effectiveAccurateHifz) VerificationLevel.STRICT_TAJWEED else cfg.verificationLevel
+                val effectiveStayInAyah = when (cfg.wordTrackingMode) {
+                    WordTrackingMode.WORD_BY_WORD -> true
+                    WordTrackingMode.FORWARD_PRIORITY -> cfg.stayInAyahContext
+                    WordTrackingMode.FREE -> false
+                }
+                val effectivePrioritizeForward = when (cfg.wordTrackingMode) {
+                    WordTrackingMode.WORD_BY_WORD -> true
+                    WordTrackingMode.FORWARD_PRIORITY -> true
+                    WordTrackingMode.FREE -> false
+                }
                 val result = matcher.matchStreaming(
                     spokenRaw = spoken,
                     tokens = tokens,
@@ -263,9 +288,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     lockSurahNoJump = effectiveLockSurah,
                     strictHifzMode = effectiveStrictHifz,
                     maxReachedHifzIndex = maxReachedHifzIndex,
-                    verificationLevel = cfg.verificationLevel,
-                    stayInAyahContext = cfg.stayInAyahContext,
-                    prioritizeForwardProgress = cfg.prioritizeForwardProgress
+                    verificationLevel = effectiveVerification,
+                    stayInAyahContext = effectiveStayInAyah,
+                    prioritizeForwardProgress = effectivePrioritizeForward,
+                    strictWordByWord = cfg.wordTrackingMode == WordTrackingMode.WORD_BY_WORD
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
@@ -313,7 +339,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val mistakeHeldMs = nowMs - pendingMistakeFirstTimeMs
 
-                    if (!effectiveStrictHifz && cfg.autoSkipMinorMistakes && pendingMistakeHits >= 4 && mistakeHeldMs >= 1100L) {
+                    if (!effectiveStrictHifz && ((effectiveAccurateHifz && pendingMistakeHits >= 2 && mistakeHeldMs >= 650L) || (cfg.autoSkipMinorMistakes && pendingMistakeHits >= 4 && mistakeHeldMs >= 1100L))) {
                         val skipIdx = result.mistakeAlert.wordGlobalIndex.coerceIn(0, tokens.lastIndex)
                         val skipTok = tokens[skipIdx]
                         _activeWordGlobalIndex.value = skipIdx

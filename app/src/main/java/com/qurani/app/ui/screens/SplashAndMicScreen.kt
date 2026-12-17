@@ -73,9 +73,9 @@ fun SplashScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFF8F4EB),
-                        Color(0xFFF3ECDD),
-                        Color(0xFFEDE4D2)
+                        Color(0xFF1A845E),
+                        Color(0xFF116A4B),
+                        Color(0xFF0A4732)
                     )
                 )
             )
@@ -85,7 +85,7 @@ fun SplashScreen(
     ) {
         Text(
             text = strings.bismillah,
-            color = Color(0xFF0E4D36),
+            color = Color.White,
             fontSize = 24.sp,
             fontFamily = QuraniFonts.uthmanic(context),
             textAlign = TextAlign.Center,
@@ -117,11 +117,11 @@ fun SplashScreen(
                 modifier = Modifier
                     .size(width = 56.dp, height = 3.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFC6973E).copy(alpha = 0.75f))
+                    .background(Color.White.copy(alpha = 0.70f))
             )
             Text(
                 text = strings.appName,
-                color = Color(0xFF0E4D36),
+                color = Color.White,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = QuraniFonts.uiArabic(context)

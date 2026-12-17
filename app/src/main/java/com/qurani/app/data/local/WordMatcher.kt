@@ -35,8 +35,8 @@ class WordMatcher(
         if (indexedTokenCount == tokens.size && bigramIndex.isNotEmpty()) return
         val map = HashMap<String, MutableList<Int>>(tokens.size / 2)
         for (i in 0 until tokens.lastIndex) {
-            val w1 = tokens[i].normalizedText
-            val w2 = tokens[i + 1].normalizedText
+            val w1 = ArabicNormalizer.canonicalForComparison(tokens[i].normalizedText)
+            val w2 = ArabicNormalizer.canonicalForComparison(tokens[i + 1].normalizedText)
             if (w1.isEmpty() || w2.isEmpty()) continue
             val key = "$w1 $w2"
             map.getOrPut(key) { ArrayList(2) }.add(i)
@@ -104,7 +104,8 @@ class WordMatcher(
         maxReachedHifzIndex: Int = -1,
         verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
         stayInAyahContext: Boolean = false,
-        prioritizeForwardProgress: Boolean = true
+        prioritizeForwardProgress: Boolean = true,
+        strictWordByWord: Boolean = false
     ): MatchResult {
         if (tokens.isEmpty() || spokenRaw.isBlank()) {
             return MatchResult(currentIndex, null, null, emptySet())
@@ -130,7 +131,7 @@ class WordMatcher(
             else -> max(lookaheadWindow, 12)
         }
         val windowEnd = min(tokens.lastIndex, safeCurrent + effectiveLookahead)
-        val nearEnd = min(windowEnd, if (stayInAyahContext) safeCurrent + 1 else safeCurrent + 2)
+        val nearEnd = min(windowEnd, if (stayInAyahContext || strictWordByWord) safeCurrent + 1 else safeCurrent + 2)
         val forwardSpoken = spokenWords.takeLast(min(10, spokenWords.size))
 
         // 1a-forward. Sequential forward word-by-word walk from safeCurrent + 1
@@ -594,7 +595,7 @@ class WordMatcher(
     }
 
     fun similarity(a: String, b: String): Float {
-        if (a == b) return 1f
+        if (a == b || ArabicNormalizer.areWordsEquivalent(a, b)) return 1f
         val maxLen = max(a.length, b.length)
         if (maxLen == 0) return 1f
         val dist = levenshtein(a, b)

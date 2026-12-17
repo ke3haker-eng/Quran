@@ -53,4 +53,47 @@ object ArabicNormalizer {
             if (ch in '0'..'9') digits[ch - '0'] else ch
         }.joinToString("")
     }
+
+    private val EQUIVALENT_GROUPS: List<Set<String>> = listOf(
+        setOf("مايه", "ميه", "ماة", "مئة", "ماية"),
+        setOf("مايتين", "ميتين", "مائتين", "مئتين"),
+        setOf("اوليك", "اليك", "اولئك", "اولاءك", "وليك"),
+        setOf("هولا", "هاولا", "هولاء", "هاولاء"),
+        setOf("لكن", "لاكن"),
+        setOf("اله", "الاه"),
+        setOf("الرحمن", "الرحمان"),
+        setOf("السموات", "السماوات"),
+        setOf("ذلك", "ذالك"),
+        setOf("هذا", "هاذا"),
+        setOf("هذه", "هاذه", "هاذي"),
+        setOf("يحيي", "يحي"),
+        setOf("داوود", "داود"),
+        setOf("طاووس", "طاوس"),
+        setOf("مله", "ملاه"),
+        setOf("والذين", "ولذين")
+    )
+
+    private val CANONICAL_MAP: Map<String, String> = buildMap {
+        for (group in EQUIVALENT_GROUPS) {
+            val normalizedGroup = group.map { normalizeForComparison(it) }.filter { it.isNotBlank() }
+            val canonical = normalizedGroup.firstOrNull() ?: continue
+            for (word in normalizedGroup) {
+                put(word, canonical)
+            }
+        }
+    }
+
+    fun canonicalForComparison(word: String): String {
+        val norm = normalizeForComparison(word)
+        return CANONICAL_MAP[norm] ?: norm
+    }
+
+    fun areWordsEquivalent(a: String, b: String): Boolean {
+        val na = normalizeForComparison(a)
+        val nb = normalizeForComparison(b)
+        if (na == nb) return true
+        val ca = CANONICAL_MAP[na] ?: na
+        val cb = CANONICAL_MAP[nb] ?: nb
+        return ca == cb
+    }
 }

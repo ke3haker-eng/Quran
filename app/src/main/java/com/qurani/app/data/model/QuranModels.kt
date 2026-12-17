@@ -20,7 +20,8 @@ enum class RecitationPace {
 enum class ReadingCursorStyle { GLOW, GLASS }
 enum class MushafFontStyle { KFGQPC_HAFS_V30, UTHMANIC_HAFS, AMIRI_QURAN, MADANI_15_QPC, MADANI_QCF_V2 }
 enum class HifzMaskStyle { DOTTED_LINE, SOFT_PILL, FAINT_HINT }
-enum class HifzErrorPolicy { FREE_FLOW, STRICT_HOLD, AUTO_SKIP }
+enum class WordTrackingMode { WORD_BY_WORD, FORWARD_PRIORITY, FREE }
+enum class HifzErrorPolicy { FREE_FLOW, ACCURATE_COUNT, STRICT_HOLD, AUTO_SKIP }
 enum class PageTransitionStyle { BOOK_CURL, DEPTH_FADE, CARD_STACK, SNAPPY_SLIDE, INSTANT }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }
 
@@ -133,31 +134,31 @@ data class RecitationSettings(
     val meaningSizeSp: Float = 14f,
     val lineSpacingMultiplier: Float = 1.62f,
     val followRecitation: Boolean = true,
-    val showMistakes: Boolean = true,
+    val showMistakes: Boolean = false,
     val lockSurahNoJump: Boolean = true,
     val autoLockSurahEnabled: Boolean = true,
     val autoAdvanceOnSurahEnd: Boolean = true,
     val noiseSuppressionEnabled: Boolean = true,
     val strictHifzMode: Boolean = false,
-    val hifzErrorPolicy: HifzErrorPolicy = HifzErrorPolicy.FREE_FLOW,
+    val hifzErrorPolicy: HifzErrorPolicy = HifzErrorPolicy.ACCURATE_COUNT,
     val hifzRevealAnimationEnabled: Boolean = true,
-    val pageTransitionStyle: PageTransitionStyle = PageTransitionStyle.SNAPPY_SLIDE,
+    val pageTransitionStyle: PageTransitionStyle = PageTransitionStyle.DEPTH_FADE,
     val fastResponseMode: Boolean = true,
-    val verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
+    val verificationLevel: VerificationLevel = VerificationLevel.LENIENT_WORDS,
     val recitationPace: RecitationPace = RecitationPace.BALANCED,
     val autoSkipMinorMistakes: Boolean = true,
     val doubleTapFullscreenEnabled: Boolean = true,
-    val errorAlertEnabled: Boolean = true,
+    val errorAlertEnabled: Boolean = false,
     val tajweedColours: Boolean = false,
-    val hifzHideMode: Boolean = false,
-    val spotlightMode: Boolean = false,
+    val hifzHideMode: Boolean = true,
+    val spotlightMode: Boolean = true,
     val lineLockedMode: Boolean = false,
     val cursorStyle: ReadingCursorStyle = ReadingCursorStyle.GLOW,
     val hideControlsWhileReading: Boolean = false,
     val keepScreenOn: Boolean = true,
     val arabicPageHeadings: Boolean = true,
     val autoScrollEnabled: Boolean = true,
-    val trackingSensitivity: Float = 0.62f,
+    val trackingSensitivity: Float = 0.80f,
     val scrollSpeed: Float = 1.0f,
     val audioSpeed: Float = 1.0f,
     val audioLoop: Boolean = false,
@@ -170,7 +171,8 @@ data class RecitationSettings(
     val justifyMushafLines: Boolean = true,
     val stayInAyahContext: Boolean = true,
     val prioritizeForwardProgress: Boolean = true,
-    val hifzMaskStyle: HifzMaskStyle = HifzMaskStyle.DOTTED_LINE,
+    val wordTrackingMode: WordTrackingMode = WordTrackingMode.FORWARD_PRIORITY,
+    val hifzMaskStyle: HifzMaskStyle = HifzMaskStyle.SOFT_PILL,
     val floatingMicInFullscreen: Boolean = true,
     val floatingMicDraggable: Boolean = true,
     val khatmahDailyPages: Int = 4,

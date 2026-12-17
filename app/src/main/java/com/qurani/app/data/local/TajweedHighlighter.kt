@@ -26,38 +26,47 @@ object TajweedHighlighter {
     }
 
     /**
-     * Applies Tajweed colors strictly over complete base-letter + combining-marks clusters
-     * so Arabic harakat and small Quranic signs never detach or overlap.
+     * Applies Tajweed color over the complete word cluster so OpenType contextual
+     * joining and ligatures (e.g. لآ، آلْـ، مّ، نّ) never break in any Quranic font.
      */
     fun applyTajweed(text: String, enabled: Boolean): AnnotatedString {
         if (!enabled || text.isEmpty()) return AnnotatedString(text)
+        var hasGhunnah = false
+        var hasMadd = false
+        var hasQalqalah = false
+
+        var i = 0
+        while (i < text.length) {
+            val base = text[i]
+            if (isArabicMark(base)) {
+                i++
+                continue
+            }
+            var end = i + 1
+            while (end < text.length && isArabicMark(text[end])) {
+                end++
+            }
+            val marks = text.substring(i + 1, end)
+            if ((base == 'ن' || base == 'م') && SHADDAH in marks) {
+                hasGhunnah = true
+            } else if (base == 'آ' || MADD_SIGN in marks || KHAANJARIYAH in marks) {
+                hasMadd = true
+            } else if (base in QALQALAH_LETTERS && SUKOON in marks) {
+                hasQalqalah = true
+            }
+            i = end
+        }
+
+        val wordColor = when {
+            hasGhunnah -> GHUNNAH_COLOR
+            hasMadd -> MADD_COLOR
+            hasQalqalah -> QALQALAH_COLOR
+            else -> null
+        } ?: return AnnotatedString(text)
+
         return buildAnnotatedString {
             append(text)
-            var i = 0
-            while (i < text.length) {
-                val base = text[i]
-                if (isArabicMark(base)) {
-                    i++
-                    continue
-                }
-                var end = i + 1
-                while (end < text.length && isArabicMark(text[end])) {
-                    end++
-                }
-                val clusterMarks = text.substring(i + 1, end)
-
-                val color = when {
-                    base == 'آ' || MADD_SIGN in clusterMarks || KHAANJARIYAH in clusterMarks -> MADD_COLOR
-                    (base == 'ن' || base == 'م') && SHADDAH in clusterMarks -> GHUNNAH_COLOR
-                    base in QALQALAH_LETTERS && SUKOON in clusterMarks -> QALQALAH_COLOR
-                    else -> null
-                }
-
-                if (color != null) {
-                    addStyle(SpanStyle(color = color), i, end)
-                }
-                i = end
-            }
+            addStyle(SpanStyle(color = wordColor), 0, text.length)
         }
     }
 }

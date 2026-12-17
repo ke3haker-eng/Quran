@@ -14,6 +14,7 @@ import com.qurani.app.data.model.RecitationHistoryRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import com.qurani.app.data.model.HifzErrorPolicy
+import com.qurani.app.data.model.WordTrackingMode
 import com.qurani.app.data.model.HifzMaskStyle
 import com.qurani.app.data.model.PageTransitionStyle
 import com.qurani.app.data.model.MushafFontStyle
@@ -81,6 +82,7 @@ class SettingsDataStore(private val context: Context) {
         val JUSTIFY_MUSHAF_LINES = booleanPreferencesKey("justify_mushaf_lines")
         val STAY_IN_AYAH_CONTEXT = booleanPreferencesKey("stay_in_ayah_context")
         val PRIORITIZE_FORWARD = booleanPreferencesKey("prioritize_forward_progress")
+        val WORD_TRACKING_MODE = stringPreferencesKey("word_tracking_mode")
         val HIFZ_MASK_STYLE = stringPreferencesKey("hifz_mask_style")
         val FLOATING_MIC_FULLSCREEN = booleanPreferencesKey("floating_mic_fullscreen")
         val FLOATING_MIC_DRAGGABLE = booleanPreferencesKey("floating_mic_draggable")
@@ -108,24 +110,24 @@ class SettingsDataStore(private val context: Context) {
             meaningSizeSp = prefs[Keys.MEANING_SIZE] ?: 14f,
             lineSpacingMultiplier = prefs[Keys.LINE_SPACING] ?: 1.62f,
             followRecitation = prefs[Keys.FOLLOW_RECITATION] ?: true,
-            showMistakes = prefs[Keys.SHOW_MISTAKES] ?: true,
+            showMistakes = prefs[Keys.SHOW_MISTAKES] ?: false,
             lockSurahNoJump = prefs[Keys.LOCK_SURAH_NO_JUMP] ?: true,
             autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
             autoAdvanceOnSurahEnd = prefs[Keys.AUTO_ADVANCE_SURAH_END] ?: true,
             noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
             strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: false,
-            hifzErrorPolicy = prefs[Keys.HIFZ_ERROR_POLICY]?.let { runCatching { HifzErrorPolicy.valueOf(it) }.getOrNull() } ?: HifzErrorPolicy.FREE_FLOW,
+            hifzErrorPolicy = prefs[Keys.HIFZ_ERROR_POLICY]?.let { runCatching { HifzErrorPolicy.valueOf(it) }.getOrNull() } ?: HifzErrorPolicy.ACCURATE_COUNT,
             hifzRevealAnimationEnabled = prefs[Keys.HIFZ_REVEAL_ANIMATION] ?: true,
             pageTransitionStyle = prefs[Keys.PAGE_TRANSITION_STYLE]?.let { runCatching { PageTransitionStyle.valueOf(it) }.getOrNull() } ?: PageTransitionStyle.BOOK_CURL,
             fastResponseMode = prefs[Keys.FAST_RESPONSE_MODE] ?: true,
-            verificationLevel = prefs[Keys.VERIFICATION_LEVEL]?.let { runCatching { VerificationLevel.valueOf(it) }.getOrNull() } ?: VerificationLevel.BALANCED,
+            verificationLevel = prefs[Keys.VERIFICATION_LEVEL]?.let { runCatching { VerificationLevel.valueOf(it) }.getOrNull() } ?: VerificationLevel.LENIENT_WORDS,
             recitationPace = prefs[Keys.RECITATION_PACE]?.let { runCatching { RecitationPace.valueOf(it) }.getOrNull() } ?: RecitationPace.BALANCED,
             autoSkipMinorMistakes = prefs[Keys.AUTO_SKIP_MINOR_MISTAKES] ?: true,
             doubleTapFullscreenEnabled = prefs[Keys.DOUBLE_TAP_FULLSCREEN] ?: true,
-            errorAlertEnabled = prefs[Keys.ERROR_ALERT_ENABLED] ?: true,
+            errorAlertEnabled = prefs[Keys.ERROR_ALERT_ENABLED] ?: false,
             tajweedColours = prefs[Keys.TAJWEED_COLOURS] ?: false,
-            hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: false,
-            spotlightMode = prefs[Keys.SPOTLIGHT_MODE] ?: false,
+            hifzHideMode = prefs[Keys.HIFZ_HIDE_MODE] ?: true,
+            spotlightMode = prefs[Keys.SPOTLIGHT_MODE] ?: true,
             lineLockedMode = prefs[Keys.LINE_LOCKED_MODE] ?: false,
             cursorStyle = prefs[Keys.CURSOR_STYLE]?.let { runCatching { ReadingCursorStyle.valueOf(it) }.getOrNull() } ?: ReadingCursorStyle.GLOW,
             hideControlsWhileReading = prefs[Keys.HIDE_CONTROLS] ?: false,
@@ -145,7 +147,8 @@ class SettingsDataStore(private val context: Context) {
             justifyMushafLines = prefs[Keys.JUSTIFY_MUSHAF_LINES] ?: true,
             stayInAyahContext = prefs[Keys.STAY_IN_AYAH_CONTEXT] ?: true,
             prioritizeForwardProgress = prefs[Keys.PRIORITIZE_FORWARD] ?: true,
-            hifzMaskStyle = prefs[Keys.HIFZ_MASK_STYLE]?.let { runCatching { HifzMaskStyle.valueOf(it) }.getOrNull() } ?: HifzMaskStyle.DOTTED_LINE,
+            wordTrackingMode = prefs[Keys.WORD_TRACKING_MODE]?.let { runCatching { WordTrackingMode.valueOf(it) }.getOrNull() } ?: WordTrackingMode.FORWARD_PRIORITY,
+            hifzMaskStyle = prefs[Keys.HIFZ_MASK_STYLE]?.let { runCatching { HifzMaskStyle.valueOf(it) }.getOrNull() } ?: HifzMaskStyle.SOFT_PILL,
             floatingMicInFullscreen = prefs[Keys.FLOATING_MIC_FULLSCREEN] ?: true,
             floatingMicDraggable = prefs[Keys.FLOATING_MIC_DRAGGABLE] ?: true,
             khatmahDailyPages = prefs[Keys.KHATMAH_DAILY_PAGES] ?: 4,
@@ -216,6 +219,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.JUSTIFY_MUSHAF_LINES] = next.justifyMushafLines
             prefs[Keys.STAY_IN_AYAH_CONTEXT] = next.stayInAyahContext
             prefs[Keys.PRIORITIZE_FORWARD] = next.prioritizeForwardProgress
+            prefs[Keys.WORD_TRACKING_MODE] = next.wordTrackingMode.name
             prefs[Keys.HIFZ_MASK_STYLE] = next.hifzMaskStyle.name
             prefs[Keys.FLOATING_MIC_FULLSCREEN] = next.floatingMicInFullscreen
             prefs[Keys.FLOATING_MIC_DRAGGABLE] = next.floatingMicDraggable

@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -31,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qurani.app.R
@@ -331,6 +334,10 @@ fun ProfileScreen(
             }
         }
 
+
+        // About Developer Card ("من نحن") styled after Mafia's developer sheet in Qurani emerald/white theme
+        AboutDeveloperCard(themeColors = themeColors, strings = strings)
+
         // Reset to Default Settings Card
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -414,6 +421,220 @@ fun ProfileScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+
+@Composable
+private fun AboutDeveloperCard(
+    themeColors: ThemeColors,
+    strings: AppStrings
+) {
+    val context = LocalContext.current
+    var activeTab by remember { mutableIntStateOf(0) } // 0=المطور, 1=اقترح فكرة, 2=أبلغ عن مشكلة
+    var showContactNotice by remember { mutableStateOf(false) }
+
+    val cardBg = if (themeColors.isDark) Color(0xFF10241D) else Color(0xFFF3FAF7)
+    val panelBg = if (themeColors.isDark) Color(0xFF0C1C16) else Color.White
+    val emerald = Color(0xFF127A55)
+    val emeraldLight = Color(0xFF1FA373)
+
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = cardBg,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.2.dp, emerald.copy(alpha = 0.28f), RoundedCornerShape(26.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "من نحن",
+                color = themeColors.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = QuraniFonts.uiArabic(context)
+            )
+
+            // 3-tab segmented switcher (المطور | اقترح فكرة | أبلغ عن مشكلة)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(panelBg)
+                    .border(1.dp, emerald.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    0 to "المطور",
+                    1 to "اقترح فكرة",
+                    2 to "أبلغ عن مشكلة"
+                ).forEach { (idx, label) ->
+                    val selected = activeTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) emerald.copy(alpha = 0.15f) else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) emerald.copy(alpha = 0.55f) else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                activeTab = idx
+                                showContactNotice = false
+                            }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) emerald else themeColors.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                }
+            }
+
+            // Inner glowing panel
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = panelBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, emerald.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Glowing emerald ring with new Qurani app icon
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(emeraldLight, emerald)
+                                )
+                            )
+                            .padding(3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.app_icon_512),
+                            contentDescription = strings.appName,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+
+                    when (activeTab) {
+                        0 -> {
+                            Text(
+                                text = "محمد ياسين",
+                                color = themeColors.textPrimary,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = "مطور عربي",
+                                color = emerald,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = "أطوّر تطبيقات عربية بتجارب بسيطة ومريحة.\nصمّمت «قرآني» ليكون رفيقك الذكي في التلاوة والحفظ أوفلاين بكل دقة وسلاسة.",
+                                color = themeColors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 22.sp,
+                                textAlign = TextAlign.Center,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                        1 -> {
+                            Text(
+                                text = "اقترح فكرة جديدة",
+                                color = themeColors.textPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = "هل لديك ميزة أو تحسين يقربك أكثر من كتاب الله؟ شاركني فكرتك لتضاف في التحديثات القادمة لتطبيق قرآني.",
+                                color = themeColors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 22.sp,
+                                textAlign = TextAlign.Center,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "أبلغ عن مشكلة",
+                                color = themeColors.textPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Text(
+                                text = "إذا واجهتك مشكلة في التتبع الصوتي أو عرض الآيات، أرسل رقم السورة والآية ولقطة شاشة لإصلاحها سريعاً.",
+                                color = themeColors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 22.sp,
+                                textAlign = TextAlign.Center,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = { showContactNotice = true },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = emerald),
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(46.dp)
+                    ) {
+                        Text(
+                            text = when (activeTab) {
+                                0 -> "تواصل معي"
+                                1 -> "إرسال اقتراح"
+                                else -> "إرسال بلاغ"
+                            },
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                    if (showContactNotice) {
+                        Text(
+                            text = "جزاك الله خيراً! يمكنك التواصل عبر صفحة المشروع على GitHub (ke3haker-eng/Quran).",
+                            color = emerald,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                }
+            }
         }
     }
 }

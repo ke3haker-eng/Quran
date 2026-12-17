@@ -1,0 +1,213 @@
+name: Build & Auto-Release Qurani Android
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Auto-Extract ZIP & Remove Root Archive
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Extracting $ZIP_FILE..."
+            unzip -q -o "$ZIP_FILE" -d _extracted_tmp
+            if [ -f "_extracted_tmp/app/build.gradle.kts" ]; then
+              cp -rf _extracted_tmp/. .
+            else
+              SUBDIR=$(find _extracted_tmp -mindepth 1 -maxdepth 1 -type d | head -n 1)
+              if [ -n "$SUBDIR" ] && [ -f "$SUBDIR/app/build.gradle.kts" ]; then
+                cp -rf "$SUBDIR"/. .
+              fi
+            fi
+            rm -rf _extracted_tmp
+
+            # Remove obsolete legacy files from older versions
+            rm -f app/src/main/java/com/qurani/app/voice/VoskRecitationEngine.kt
+            rm -f *.zip
+          fi
+
+          if [ ! -f "app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle.kts not found!"
+            exit 1
+          fi
+
+      - name: Auto-Increment Version & Verify Consistency
+        run: |
+          NEW_NAME=$(grep '^VERSION_NAME=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          [ -z "$NEW_NAME" ] && NEW_NAME="4.4.0"
+          NEW_CODE=$((10 + ${{ github.run_number }}))
+
+          cat <<EOF > VERSION
+          VERSION_CODE=$NEW_CODE
+          VERSION_NAME=$NEW_NAME
+          EOF
+
+          sed -i "s/^VERSION_CODE=.*/VERSION_CODE=$NEW_CODE/" gradle.properties
+          sed -i "s/^VERSION_NAME=.*/VERSION_NAME=$NEW_NAME/" gradle.properties
+
+          source VERSION
+          PROP_CODE=$(grep '^VERSION_CODE=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          PROP_NAME=$(grep '^VERSION_NAME=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          if [ "$VERSION_CODE" != "$PROP_CODE" ] || [ "$VERSION_NAME" != "$PROP_NAME" ]; then
+            echo "ERROR: Version mismatch!"
+            exit 1
+          fi
+
+          echo "Auto-updated version -> Code: $VERSION_CODE | Name: $VERSION_NAME"
+          echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
+          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
+
+      - name: Download Full Quran Data & Tafsir Al-Muyassar
+        run: |
+          mkdir -p app/src/main/assets/quran
+          if [ ! -f "app/src/main/assets/quran/quran_uthmani.json" ]; then
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/quran-uthmani" -o app/src/main/assets/quran/quran_uthmani.json
+          fi
+          if [ ! -f "app/src/main/assets/quran/quran_en.json" ]; then
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/en.sahih" -o app/src/main/assets/quran/quran_en.json
+          fi
+          if [ ! -f "app/src/main/assets/quran/tafsir_muyassar.json" ]; then
+            curl -fsSL --retry 3 "https://api.alquran.cloud/v1/quran/ar.muyassar" -o app/src/main/assets/quran/tafsir_muyassar.json || true
+          fi
+
+      - name: Download Official Mushaf Fonts (KFGQPC Uthmanic Hafs, AmiriQuran & IBM Plex Arabic)
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          curl -fsSL --retry 3 "https://github.com/aliftype/amiri/raw/0.113/AmiriQuran.ttf" \
+            -o app/src/main/assets/fonts/amiri_quran.ttf \
+            || curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf" \
+            -o app/src/main/assets/fonts/amiri_quran.ttf || true
+
+          curl -fsSL --retry 3 "https://github.com/dzwdev/mushaf_almadinah/raw/main/UthmanicHafs1%20Ver18.ttf" \
+            -o app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+
+          if [ ! -s "app/src/main/assets/fonts/uthmanic_hafs.ttf" ] || [ $(wc -c < app/src/main/assets/fonts/uthmanic_hafs.ttf) -lt 50000 ]; then
+            cp -f app/src/main/assets/fonts/amiri_quran.ttf app/src/main/assets/fonts/uthmanic_hafs.ttf || true
+          fi
+
+          if [ ! -f "app/src/main/assets/fonts/madani_quran.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf" \
+              -o app/src/main/assets/fonts/madani_quran.ttf || cp -f app/src/main/assets/fonts/uthmanic_hafs.ttf app/src/main/assets/fonts/madani_quran.ttf || true
+          fi
+
+          if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
+              -o app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf || true
+          fi
+          ls -lh app/src/main/assets/fonts/
+
+      - name: Download Offline Juz 29 & 30 MP3 Audio (Surahs 67-114)
+        run: |
+          mkdir -p app/src/main/assets/audio
+          seq 67 114 | xargs -P 8 -I {} bash -c '
+            num=$(printf "%03d" {})
+            target="app/src/main/assets/audio/${num}.mp3"
+            if [ ! -f "$target" ]; then
+              curl -fsSL --retry 2 "https://server8.mp3quran.net/afs/${num}.mp3" -o "$target" || rm -f "$target"
+              if [ -f "$target" ] && command -v ffmpeg >/dev/null 2>&1; then
+                ffmpeg -y -loglevel error -i "$target" -b:a 48k -ac 1 "${target}.tmp.mp3" && mv "${target}.tmp.mp3" "$target" || rm -f "${target}.tmp.mp3"
+              fi
+            fi
+          '
+
+      - name: Download Sherpa-ONNX AAR & Quran-ASR-Small Model (36 MB)
+        run: |
+          mkdir -p app/libs app/src/main/assets/asr-quran
+          if [ ! -f "app/libs/sherpa-onnx-2.0.4.aar" ]; then
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+              -o app/libs/sherpa-onnx-2.0.4.aar
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/model.int8.onnx" ]; then
+            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/model.int8.onnx" \
+              -o app/src/main/assets/asr-quran/model.int8.onnx
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/tokens.txt" ]; then
+            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/tokens.txt" \
+              -o app/src/main/assets/asr-quran/tokens.txt
+          fi
+          if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
+            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/spelling.json" \
+              -o app/src/main/assets/asr-quran/spelling.json || true
+          fi
+
+          if [ -f "tools/patch_ort_aar.py" ]; then
+            python3 tools/patch_ort_aar.py
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK, Release APK, and Release AAB
+        run: |
+          gradle assembleDebug assembleRelease bundleRelease \
+            -PVERSION_CODE=${{ env.VERSION_CODE }} \
+            -PVERSION_NAME=${{ env.VERSION_NAME }} \
+            --no-daemon
+
+      - name: Prepare Release Files
+        run: |
+          mkdir -p release_outputs
+          cp app/build/outputs/apk/debug/app-debug.apk release_outputs/Qurani-v${VERSION_NAME}-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release_outputs/Qurani-v${VERSION_NAME}-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab release_outputs/Qurani-v${VERSION_NAME}-release.aab
+          ls -lh release_outputs
+
+      - name: Upload Build Artifacts
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qurani-v${{ env.VERSION_NAME }}
+          path: release_outputs/*
+          retention-days: 3
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: قرآني Qurani v${{ env.VERSION_NAME }}
+          files: release_outputs/*
+          make_latest: true
+          generate_release_notes: true
+
+      - name: Commit Extracted Files & Delete Root ZIP
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          rm -f *.zip
+          git checkout HEAD -- .github/workflows/ 2>/dev/null || true
+          rm -rf app/libs/*.aar app/src/main/assets/asr-quran app/src/main/assets/audio app/src/main/assets/fonts app/src/main/assets/quran release_outputs
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: extract project archive and remove root zip [skip ci]"
+            git pull --rebase origin main || true
+            git push "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:main
+          fi
