@@ -101,6 +101,11 @@ jobs:
             cp -f app/src/main/assets/fonts/amiri_quran.ttf app/src/main/assets/fonts/uthmanic_hafs.ttf || true
           fi
 
+          if [ ! -f "app/src/main/assets/fonts/madani_quran.ttf" ]; then
+            curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf" \
+              -o app/src/main/assets/fonts/madani_quran.ttf || cp -f app/src/main/assets/fonts/uthmanic_hafs.ttf app/src/main/assets/fonts/madani_quran.ttf || true
+          fi
+
           if [ ! -f "app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf" ]; then
             curl -fsSL --retry 3 "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf" \
               -o app/src/main/assets/fonts/ibm_plex_arabic_regular.ttf || true
@@ -139,6 +144,10 @@ jobs:
           if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
             curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/spelling.json" \
               -o app/src/main/assets/asr-quran/spelling.json || true
+          fi
+
+          if [ -f "tools/patch_ort_aar.py" ]; then
+            python3 tools/patch_ort_aar.py
           fi
 
       - name: Set up JDK 17
@@ -187,6 +196,37 @@ jobs:
           files: release_outputs/*
           make_latest: true
           generate_release_notes: true
+
+      - name: Auto-Update Public update.json
+        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          UPDATES_TOKEN: ${{ secrets.UPDATES_REPO_TOKEN }}
+        run: |
+          if [ -z "$UPDATES_TOKEN" ]; then
+            echo "UPDATES_REPO_TOKEN not set; skipping update.json push."
+            exit 0
+          fi
+          git clone "https://x-access-token:${UPDATES_TOKEN}@github.com/ke3haker-e/qurani-updates.git" _updates_repo
+          cat <<EOF > _updates_repo/update.json
+          {
+            "latest_version_code": ${VERSION_CODE},
+            "latest_version": "${VERSION_NAME}",
+            "min_supported_version_code": 1,
+            "update_title": "يتوفر تحديث جديد!",
+            "update_message": "يتوفر إصدار جديد من تطبيق قرآني (v${VERSION_NAME}).",
+            "changelog": [
+              "تحسينات عامة وإصلاحات في الأداء"
+            ],
+            "download_url": "https://t.me/mohammedyasein2005"
+          }
+          EOF
+          cd _updates_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add update.json
+          git diff --cached --quiet || (git commit -m "chore: update to v${VERSION_NAME} (${VERSION_CODE})" && git push)
+          cd ..
+          rm -rf _updates_repo
 
       - name: Commit Extracted Files & Delete Root ZIP
         if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
