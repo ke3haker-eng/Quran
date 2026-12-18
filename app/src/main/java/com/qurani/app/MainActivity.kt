@@ -193,7 +193,8 @@ class MainActivity : ComponentActivity() {
                                     strings = strings,
                                     hasMicPermission = hasMicPermission,
                                     onShowMicPrompt = { showMicPrompt = true },
-                                    onNavigateToMushaf = { selectedTab = 1 }
+                                    onNavigateToMushaf = { selectedTab = 1 },
+                                    onOpenPrayerTimes = { showPrayerTimes = true }
                                 )
                                 1 -> MushafTabHost(
                                     vm = vm,
@@ -315,7 +316,8 @@ private fun PracticeTabHost(
     strings: com.qurani.app.ui.i18n.AppStrings,
     hasMicPermission: Boolean,
     onShowMicPrompt: () -> Unit,
-    onNavigateToMushaf: () -> Unit
+    onNavigateToMushaf: () -> Unit,
+    onOpenPrayerTimes: () -> Unit = {}
 ) {
     val surahs by vm.surahs.collectAsState()
     val sessions by vm.sessions.collectAsState()
@@ -355,6 +357,7 @@ private fun PracticeTabHost(
         onUpdateSettings = vm::updateSettings,
         voiceState = voiceState,
         onContinueMushaf = onNavigateToMushaf,
+        onOpenPrayerTimes = onOpenPrayerTimes,
         onOpenPage = { pageNum ->
             vm.selectPage(pageNum)
             onNavigateToMushaf()

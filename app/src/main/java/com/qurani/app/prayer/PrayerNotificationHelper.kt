@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.qurani.app.MainActivity
 import com.qurani.app.R
@@ -155,40 +156,73 @@ object PrayerNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val fajr = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.FAJR, cfg))
-        val sunrise = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedSunrise(today, cfg))
-        val dhuhr = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.DHUHR, cfg))
-        val asr = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ASR, cfg))
-        val maghrib = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.MAGHRIB, cfg))
-        val isha = PrayerTimesManager.format12HourAr(PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ISHA, cfg))
+        val fajrRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.FAJR, cfg)
+        val sunriseRaw = PrayerTimesManager.getAdjustedSunrise(today, cfg)
+        val dhuhrRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.DHUHR, cfg)
+        val asrRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ASR, cfg)
+        val maghribRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.MAGHRIB, cfg)
+        val ishaRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ISHA, cfg)
 
-        val title = if (next != null) {
+        val remText = if (next != null) {
             val h = next.remainingMinutes / 60
             val m = next.remainingMinutes % 60
-            val rem = if (h > 0) "$h س $m د" else "$m د"
-            "التالي: ${next.key.labelAr} • بعد $rem"
-        } else {
-            "مواعيد الصلاة اليوم — ${today.dayNameAr}"
+            if (h > 0) "بعد $h س $m د" else "بعد $m د"
+        } else ""
+
+        val collapsedView = RemoteViews(context.packageName, R.layout.notification_prayer_daily_collapsed).apply {
+            setTextViewText(R.id.notif_collapsed_title, if (next != null) "التالي: ${next.key.labelAr}" else "مواعيد الصلاة اليوم")
+            val nextTimeLabel = if (next != null) PrayerTimesManager.format12HourAr(next.timeText) else ""
+            setTextViewText(R.id.notif_collapsed_subtitle, "${cfg.displayLocationAr.substringBefore("،")} • $nextTimeLabel")
+            setTextViewText(R.id.notif_collapsed_badge, remText.ifEmpty { today.dayNameAr })
         }
 
-        val compactLine = "الفجر $fajr | الظهر $dhuhr | العصر $asr | المغرب $maghrib | العشاء $isha"
-        val bigText = buildString {
-            appendLine("${today.dayNameAr} • ${today.hijriLabel}")
-            appendLine("الفجر: $fajr   •   الشروق: $sunrise")
-            appendLine("الظهر: $dhuhr   •   العصر: $asr")
-            append("المغرب: $maghrib   •   العشاء: $isha")
+        val expandedView = RemoteViews(context.packageName, R.layout.notification_prayer_daily).apply {
+            setTextViewText(R.id.notif_city, cfg.displayLocationAr)
+            val dateLine = if (today.hijriLabel.isNotBlank()) "${today.dayNameAr} • ${today.hijriLabel}" else "${today.dayNameAr} • ${today.gregorianLabel}"
+            setTextViewText(R.id.notif_date, dateLine)
+            setTextViewText(
+                R.id.notif_next_countdown,
+                if (next != null) "${next.key.labelAr} $remText" else ""
+            )
+            setTextViewText(R.id.time_fajr, fajrRaw)
+            setTextViewText(R.id.time_sunrise, sunriseRaw)
+            setTextViewText(R.id.time_dhuhr, dhuhrRaw)
+            setTextViewText(R.id.time_asr, asrRaw)
+            setTextViewText(R.id.time_maghrib, maghribRaw)
+            setTextViewText(R.id.time_isha, ishaRaw)
+
+            val activeBg = 0xFF0F6A4A.toInt()
+            val normalBg = 0x00000000
+            val activeTxt = 0xFF6EE7B7.toInt()
+            val whiteTxt = 0xFFFFFFFF.toInt()
+            val dimTxt = 0xCCFFFFFF.toInt()
+
+            val cols = listOf(
+                Triple(PrayerKey.FAJR, R.id.col_fajr, Pair(R.id.lbl_fajr, R.id.time_fajr)),
+                Triple(PrayerKey.DHUHR, R.id.col_dhuhr, Pair(R.id.lbl_dhuhr, R.id.time_dhuhr)),
+                Triple(PrayerKey.ASR, R.id.col_asr, Pair(R.id.lbl_asr, R.id.time_asr)),
+                Triple(PrayerKey.MAGHRIB, R.id.col_maghrib, Pair(R.id.lbl_maghrib, R.id.time_maghrib)),
+                Triple(PrayerKey.ISHA, R.id.col_isha, Pair(R.id.lbl_isha, R.id.time_isha))
+            )
+            cols.forEach { (key, colId, ids) ->
+                val isNext = next?.key == key
+                setInt(colId, "setBackgroundColor", if (isNext) activeBg else normalBg)
+                setTextColor(ids.first, if (isNext) activeTxt else dimTxt)
+                setTextColor(ids.second, if (isNext) activeTxt else whiteTxt)
+            }
+            setOnClickPendingIntent(R.id.notif_btn_mute, muteIntent)
         }
 
         val notif = NotificationCompat.Builder(context, CHANNEL_DAILY)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(compactLine)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setSmallIcon(R.drawable.ic_stat_qurani)
+            .setColor(0xFF0F6A4A.toInt())
+            .setCustomContentView(collapsedView)
+            .setCustomBigContentView(expandedView)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppIntent)
-            .addAction(0, "كتم", muteIntent)
             .build()
 
         runCatching { nm.notify(NOTIF_ID_DAILY, notif) }
@@ -209,7 +243,8 @@ object PrayerNotificationHelper {
         )
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_qurani)
+            .setColor(0xFF0F6A4A.toInt())
             .setContentTitle("اقتربت صلاة $prayerNameAr")
             .setContentText("باقي $minutesLeft دقائق على الأذان")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

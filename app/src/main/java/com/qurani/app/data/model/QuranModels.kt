@@ -21,6 +21,7 @@ enum class ReadingCursorStyle { GLOW, GLASS }
 enum class MushafFontStyle { KFGQPC_HAFS_V30, UTHMANIC_HAFS, AMIRI_QURAN, MADANI_15_QPC, MADANI_QCF_V2 }
 enum class HifzMaskStyle { DOTTED_LINE, SOFT_PILL, FAINT_HINT }
 enum class WordTrackingMode { WORD_BY_WORD, FORWARD_PRIORITY, FREE }
+enum class ReadingPreset { FAST_HADR, BALANCED, STRICT_HIFZ, FREE_FOLLOW, TEACHING }
 enum class HifzErrorPolicy { FREE_FLOW, ACCURATE_COUNT, STRICT_HOLD, AUTO_SKIP }
 enum class PageTransitionStyle { BOOK_CURL, DEPTH_FADE, CARD_STACK, SNAPPY_SLIDE, INSTANT }
 enum class AppLanguage(val code: String) { AR("ar"), EN("en") }

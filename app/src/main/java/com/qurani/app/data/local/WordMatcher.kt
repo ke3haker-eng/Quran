@@ -127,7 +127,8 @@ class WordMatcher(
         val currentAyah = tokens[safeCurrent].ayahNumber
         val effectiveLookahead = when {
             strictHifzMode -> 1
-            stayInAyahContext -> 8
+            strictWordByWord -> 2
+            stayInAyahContext -> 5
             else -> max(lookaheadWindow, 12)
         }
         val windowEnd = min(tokens.lastIndex, safeCurrent + effectiveLookahead)
@@ -534,21 +535,32 @@ class WordMatcher(
             spoken.endsWith('ن') && spoken.length > 2 && spoken.dropLast(1) == expected
         ) return true
 
+        // Gentle length-adaptive threshold: slightly firmer on tiny 1-2 char particles,
+        // slightly more forgiving on long words (6+ chars), always capped inside [0.45f, 0.74f]
+        val adaptiveThreshold = when {
+            expected.length <= 2 && verificationLevel != VerificationLevel.LENIENT_WORDS ->
+                max(threshold, 0.60f).coerceIn(0.45f, 0.74f)
+            expected.length >= 6 ->
+                (threshold - 0.04f).coerceIn(0.45f, 0.72f)
+            else ->
+                threshold.coerceIn(0.45f, 0.74f)
+        }
+
         if (verificationLevel == VerificationLevel.LENIENT_WORDS) {
             val lSpoken = lenientPhonetic(spoken)
             val lExpected = lenientPhonetic(expected)
             if (lSpoken == lExpected) return true
-            if (similarity(lSpoken, lExpected) >= threshold) return true
+            if (similarity(lSpoken, lExpected) >= adaptiveThreshold) return true
         }
 
         if (verificationLevel != VerificationLevel.STRICT_TAJWEED) {
             val tSpoken = tajweedPhonetic(spoken)
             val tExpected = tajweedPhonetic(expected)
             if (tSpoken == tExpected) return true
-            if (similarity(tSpoken, tExpected) >= threshold) return true
+            if (similarity(tSpoken, tExpected) >= adaptiveThreshold) return true
         }
 
-        return similarity(spoken, expected) >= threshold
+        return similarity(spoken, expected) >= adaptiveThreshold
     }
 
     private fun tajweedPhonetic(word: String): String {

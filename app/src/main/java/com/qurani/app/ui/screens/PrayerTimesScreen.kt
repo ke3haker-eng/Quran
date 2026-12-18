@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +66,7 @@ import com.qurani.app.data.remote.AppUpdateInfo
 import com.qurani.app.prayer.FridayKahfWorker
 import com.qurani.app.prayer.PrayerMonthlySyncWorker
 import com.qurani.app.prayer.PrayerNotificationHelper
+import com.qurani.app.prayer.PrayerSoundPackManager
 import com.qurani.app.ui.theme.QuraniFonts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -313,6 +315,7 @@ fun PrayerTimesScreen(
             .fillMaxSize()
             .background(themeColors.background)
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         // Top Header
         Row(
@@ -462,7 +465,7 @@ fun PrayerTimesScreen(
                     onUpdateConfig = { next, resync -> applyConfig(next, resync = resync) }
                 )
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(48.dp))
         }
     }
 
@@ -774,7 +777,7 @@ private fun MonthlyPrayerTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${d.dayNumber} ${d.dayNameAr.take(3)}",
+                        text = "${d.dayNumber} ${d.dayNameAr}",
                         fontSize = 11.sp,
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
                         color = if (isToday) EmeraldPrimary else themeColors.textPrimary,
@@ -992,6 +995,135 @@ private fun PrayerSettingsTab(
         }
     }
 
+    // Card 2b: Downloadable Adhan / Takbeer Alert Sounds (once, offline)
+    var downloadingSoundId by remember { mutableStateOf<String?>(null) }
+    var previewingSoundId by remember { mutableStateOf<String?>(null) }
+    val soundScope = rememberCoroutineScope()
+    Surface(
+        color = themeColors.surfaceElevated,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, themeColors.border, RoundedCornerShape(18.dp))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "أصوات أذان وتكبير (تحميل مرة واحدة)",
+                color = themeColors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = uiFont
+            )
+            PrayerSoundPackManager.PRESETS.forEach { preset ->
+                val isDownloaded = remember(downloadingSoundId) { PrayerSoundPackManager.isDownloaded(context, preset.id) }
+                val isSelected = config.customSoundName == preset.titleAr
+                val isDownloading = downloadingSoundId == preset.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) EmeraldSoft else themeColors.background)
+                        .border(1.dp, if (isSelected) EmeraldPrimary else themeColors.border, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = preset.titleAr,
+                            color = if (isSelected) EmeraldPrimary else themeColors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = uiFont
+                        )
+                        Text(
+                            text = if (isDownloaded) "محمّل أوفلاين • اضغط للتفعيل" else preset.subtitleAr,
+                            color = themeColors.textSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = uiFont
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isDownloaded) {
+                            TextButton(onClick = {
+                                if (previewingSoundId == preset.id) {
+                                    PrayerSoundPackManager.stopPreview()
+                                    previewingSoundId = null
+                                } else {
+                                    if (PrayerSoundPackManager.togglePreview(context, preset.id)) {
+                                        previewingSoundId = preset.id
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    text = if (previewingSoundId == preset.id) "إيقاف" else "سماع",
+                                    color = EmeraldPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = uiFont
+                                )
+                            }
+                        }
+                        if (isDownloading) {
+                            CircularProgressIndicator(
+                                color = EmeraldPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) EmeraldPrimary else EmeraldSoft,
+                                modifier = Modifier.clickable {
+                                    if (isDownloaded) {
+                                        val uri = PrayerSoundPackManager.getContentUri(context, preset.id)
+                                        if (uri != null) {
+                                            onUpdateConfig(
+                                                config.copy(customSoundUri = uri.toString(), customSoundName = preset.titleAr),
+                                                false
+                                            )
+                                            Toast.makeText(context, "تم تفعيل ${preset.titleAr}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        soundScope.launch {
+                                            downloadingSoundId = preset.id
+                                            val res = PrayerSoundPackManager.downloadOnce(context, preset)
+                                            downloadingSoundId = null
+                                            if (res.isSuccess) {
+                                                val uri = res.getOrNull()
+                                                if (uri != null) {
+                                                    onUpdateConfig(
+                                                        config.copy(customSoundUri = uri.toString(), customSoundName = preset.titleAr),
+                                                        false
+                                                    )
+                                                }
+                                                Toast.makeText(context, "تم التحميل والتفعيل بنجاح", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, "تعذر تحميل الصوت الآن", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        isSelected -> "مفعّل"
+                                        isDownloaded -> "تفعيل"
+                                        else -> "تحميل"
+                                    },
+                                    color = if (isSelected) Color.White else EmeraldPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = uiFont,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Card 3: Expandable Advanced Settings
     Surface(
         color = themeColors.surfaceElevated,
@@ -1169,6 +1301,150 @@ private fun OffsetRow(
                     .clickable { onChange((value + 1).coerceIn(-15, 15)) }
             ) {
                 Box(contentAlignment = Alignment.Center) { Text("+", fontWeight = FontWeight.Bold, color = themeColors.textPrimary) }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun PracticePrayerTimesCard(
+    onOpenPrayerTimes: () -> Unit
+) {
+    val context = LocalContext.current
+    val uiFont = QuraniFonts.uiArabic(context)
+    var tick by remember { mutableIntStateOf(0) }
+    val config = remember(tick) { PrayerTimesManager.loadConfig(context) }
+    val today = remember(tick) { PrayerTimesManager.getToday(context) }
+    val next = remember(config, today, tick) { PrayerTimesManager.getNextPrayer(context, config) }
+
+    LaunchedEffect(Unit) {
+        if (PrayerTimesManager.loadMonthlyCache(context).isEmpty()) {
+            PrayerTimesManager.syncCurrentMonth(context, config)
+            tick++
+        }
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            tick++
+        }
+    }
+
+    val remainingSeconds = remember(next, tick) {
+        if (next == null) 0L else ((next.triggerMillis - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+    }
+    val hh = remainingSeconds / 3600L
+    val mm = (remainingSeconds % 3600L) / 60L
+    val ss = remainingSeconds % 60L
+    val liveCountdown = String.format(Locale.US, "%d : %02d : %02d", hh, mm, ss)
+    val limeGreen = Color(0xFF7CF03A)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0A2239), Color(0xFF0D2E2E), Color(0xFF0B3B2D))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+            .clickable { onOpenPrayerTimes() }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Text(
+                    text = config.displayLocationAr.substringBefore("،"),
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = uiFont
+                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = today?.let { "${it.dayNameAr} ${it.gregorianLabel}" } ?: "مواعيد الصلاة",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
+                        fontFamily = uiFont
+                    )
+                    if (!today?.hijriLabel.isNullOrBlank()) {
+                        Text(
+                            text = today?.hijriLabel ?: "",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = uiFont
+                        )
+                    }
+                }
+            }
+
+            if (next != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${next.key.labelAr} بعد  ",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = uiFont
+                    )
+                    Text(
+                        text = liveCountdown,
+                        color = limeGreen,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            } else {
+                Text(
+                    text = "اضغط لعرض وتحديث مواعيد الصلاة",
+                    color = limeGreen,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = uiFont,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+
+            if (today != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val items = listOf(
+                        Triple("الفجر", PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.FAJR, config), next?.key == PrayerKey.FAJR),
+                        Triple("الشروق", PrayerTimesManager.getAdjustedSunrise(today, config), false),
+                        Triple("الظهر", PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.DHUHR, config), next?.key == PrayerKey.DHUHR),
+                        Triple("العصر", PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ASR, config), next?.key == PrayerKey.ASR),
+                        Triple("المغرب", PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.MAGHRIB, config), next?.key == PrayerKey.MAGHRIB),
+                        Triple("العشاء", PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.ISHA, config), next?.key == PrayerKey.ISHA)
+                    )
+                    items.forEach { (label, timeText, isActive) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                color = if (isActive) limeGreen else Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.5.sp,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                fontFamily = uiFont
+                            )
+                            Text(
+                                text = timeText,
+                                color = if (isActive) limeGreen else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         }
     }

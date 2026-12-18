@@ -110,6 +110,7 @@ fun PracticeScreen(
     onUpdateSettings: ((RecitationSettings) -> RecitationSettings) -> Unit = {},
     voiceState: VoiceEngineState,
     onContinueMushaf: () -> Unit,
+    onOpenPrayerTimes: () -> Unit = {},
     onOpenPage: (Int) -> Unit,
     onOpenSurah: (Int) -> Unit,
     onStartHifzRangeDrill: (Int, Int, Int, Boolean) -> Unit,
@@ -176,6 +177,10 @@ fun PracticeScreen(
                 Text("$streak", color = Color(0xFFF5B041), fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
         }
+
+        PracticePrayerTimesCard(
+            onOpenPrayerTimes = onOpenPrayerTimes
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(

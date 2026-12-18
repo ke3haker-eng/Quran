@@ -65,6 +65,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -153,6 +154,7 @@ import com.qurani.app.data.local.UthmaniTextSanitizer
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.HifzErrorPolicy
 import com.qurani.app.data.model.WordTrackingMode
+import com.qurani.app.data.model.ReadingPreset
 import com.qurani.app.data.model.HifzMaskStyle
 import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.model.HifzRangeSession
@@ -2492,10 +2494,19 @@ private fun ContinuousMushafAyahBlock(
     val wordOrder = remember(ayahs) {
         ayahs.flatMap { ayah -> ayah.words.map { it.globalIndex } }
     }
-    // In Hifz mode, place the cursor on the NEXT unrevealed word to recite
-    val cursorTargetWordIndex = remember(activeWordGlobalIndex, revealedHifzIndices, settings.hifzHideMode, wordOrder) {
+    var lastTappedCursorIdx by remember { mutableStateOf(-1) }
+    LaunchedEffect(activeWordGlobalIndex, settings.hifzHideMode) {
+        if (!settings.hifzHideMode || activeWordGlobalIndex != lastTappedCursorIdx) {
+            lastTappedCursorIdx = -1
+        }
+    }
+    // In Hifz mode, pin the cursor on the word the user just tapped until recitation moves on;
+    // otherwise place it on the NEXT unrevealed word to recite
+    val cursorTargetWordIndex = remember(activeWordGlobalIndex, revealedHifzIndices, settings.hifzHideMode, wordOrder, lastTappedCursorIdx) {
         if (settings.hifzHideMode) {
             when {
+                lastTappedCursorIdx >= 0 && lastTappedCursorIdx == activeWordGlobalIndex && lastTappedCursorIdx in wordOrder ->
+                    lastTappedCursorIdx
                 activeWordGlobalIndex >= 0 ->
                     wordOrder.firstOrNull { it > activeWordGlobalIndex && it !in revealedHifzIndices }
                         ?: wordOrder.firstOrNull { it !in revealedHifzIndices }
@@ -2733,6 +2744,7 @@ private fun ContinuousMushafAyahBlock(
                                 val gIdx = parts[0].toIntOrNull() ?: return@detectTapGestures
                                 val sNum = parts[1].toIntOrNull() ?: return@detectTapGestures
                                 val aNum = parts[2].toIntOrNull() ?: return@detectTapGestures
+                                lastTappedCursorIdx = gIdx
                                 onWordTapped(gIdx, pageNumber, sNum, aNum)
                             }
                         }
@@ -2796,9 +2808,17 @@ private fun JustifiedMushafCanvasBlock(
     val wordOrder = remember(ayahs) {
         ayahs.flatMap { ayah -> ayah.words.map { it.globalIndex } }
     }
-    val cursorTargetWordIndex = remember(activeWordGlobalIndex, revealedHifzIndices, settings.hifzHideMode, wordOrder) {
+    var lastTappedCursorIdx by remember { mutableStateOf(-1) }
+    LaunchedEffect(activeWordGlobalIndex, settings.hifzHideMode) {
+        if (!settings.hifzHideMode || activeWordGlobalIndex != lastTappedCursorIdx) {
+            lastTappedCursorIdx = -1
+        }
+    }
+    val cursorTargetWordIndex = remember(activeWordGlobalIndex, revealedHifzIndices, settings.hifzHideMode, wordOrder, lastTappedCursorIdx) {
         if (settings.hifzHideMode) {
             when {
+                lastTappedCursorIdx >= 0 && lastTappedCursorIdx == activeWordGlobalIndex && lastTappedCursorIdx in wordOrder ->
+                    lastTappedCursorIdx
                 activeWordGlobalIndex >= 0 ->
                     wordOrder.firstOrNull { it > activeWordGlobalIndex && it !in revealedHifzIndices }
                         ?: wordOrder.firstOrNull { it !in revealedHifzIndices }
@@ -3065,7 +3085,8 @@ private fun JustifiedMushafCanvasBlock(
                                     pos.x >= p.x - 10f && pos.x <= p.x + p.token.width + 10f
                             }
                             if (hit != null) {
-                                currentOnWordTapped(
+                                lastTappedCursorIdx = hit.token.globalIndex
+                                    currentOnWordTapped(
                                     hit.token.globalIndex,
                                     pageNumber,
                                     hit.token.ayah.surahNumber,
@@ -4044,6 +4065,145 @@ private fun DisplayAndRecitationSheet(
                 fontFamily = QuraniFonts.uiArabic(context),
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (isAr) "أوضاع قراءة جاهزة (بنقرة واحدة)" else "Quick Reading Presets",
+                    color = themeColors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                val activePreset = remember(
+                    settings.wordTrackingMode,
+                    settings.verificationLevel,
+                    settings.recitationPace,
+                    settings.hifzErrorPolicy,
+                    settings.strictHifzMode
+                ) {
+                    when {
+                        settings.wordTrackingMode == WordTrackingMode.FORWARD_PRIORITY &&
+                            settings.recitationPace == RecitationPace.FAST_HADR &&
+                            settings.verificationLevel == VerificationLevel.LENIENT_WORDS &&
+                            settings.hifzErrorPolicy == HifzErrorPolicy.FREE_FLOW -> ReadingPreset.FAST_HADR
+                        settings.wordTrackingMode == WordTrackingMode.WORD_BY_WORD &&
+                            settings.strictHifzMode &&
+                            settings.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD -> ReadingPreset.STRICT_HIFZ
+                        settings.wordTrackingMode == WordTrackingMode.FREE &&
+                            settings.hifzErrorPolicy == HifzErrorPolicy.AUTO_SKIP -> ReadingPreset.FREE_FOLLOW
+                        settings.wordTrackingMode == WordTrackingMode.WORD_BY_WORD &&
+                            settings.verificationLevel == VerificationLevel.LENIENT_WORDS &&
+                            settings.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD -> ReadingPreset.TEACHING
+                        settings.wordTrackingMode == WordTrackingMode.FORWARD_PRIORITY &&
+                            settings.recitationPace == RecitationPace.BALANCED &&
+                            settings.verificationLevel == VerificationLevel.BALANCED &&
+                            settings.hifzErrorPolicy == HifzErrorPolicy.ACCURATE_COUNT -> ReadingPreset.BALANCED
+                        else -> null
+                    }
+                }
+                val presets = listOf(
+                    ReadingPreset.FAST_HADR to (if (isAr) "ورد سريع" else "Fast Hadr"),
+                    ReadingPreset.BALANCED to (if (isAr) "تلاوة متوازنة" else "Balanced"),
+                    ReadingPreset.STRICT_HIFZ to (if (isAr) "اختبار حفظ" else "Strict Hifz"),
+                    ReadingPreset.FREE_FOLLOW to (if (isAr) "متابعة حرة" else "Free Follow"),
+                    ReadingPreset.TEACHING to (if (isAr) "تلقين" else "Teaching")
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (preset, label) ->
+                        val selected = activePreset == preset
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) themeColors.accent else themeColors.surfaceElevated,
+                            modifier = Modifier
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) themeColors.accent else themeColors.border,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    onUpdateSettings { s ->
+                                        when (preset) {
+                                            ReadingPreset.FAST_HADR -> s.copy(
+                                                recitationPace = RecitationPace.FAST_HADR,
+                                                wordTrackingMode = WordTrackingMode.FORWARD_PRIORITY,
+                                                verificationLevel = VerificationLevel.LENIENT_WORDS,
+                                                hifzErrorPolicy = HifzErrorPolicy.FREE_FLOW,
+                                                trackingSensitivity = 0.55f,
+                                                stayInAyahContext = true,
+                                                prioritizeForwardProgress = true,
+                                                autoSkipMinorMistakes = true,
+                                                strictHifzMode = false
+                                            )
+                                            ReadingPreset.BALANCED -> s.copy(
+                                                recitationPace = RecitationPace.BALANCED,
+                                                wordTrackingMode = WordTrackingMode.FORWARD_PRIORITY,
+                                                verificationLevel = VerificationLevel.BALANCED,
+                                                hifzErrorPolicy = HifzErrorPolicy.ACCURATE_COUNT,
+                                                trackingSensitivity = 0.62f,
+                                                stayInAyahContext = true,
+                                                prioritizeForwardProgress = true,
+                                                autoSkipMinorMistakes = true,
+                                                strictHifzMode = false
+                                            )
+                                            ReadingPreset.STRICT_HIFZ -> s.copy(
+                                                recitationPace = RecitationPace.SLOW_TARTIL,
+                                                wordTrackingMode = WordTrackingMode.WORD_BY_WORD,
+                                                verificationLevel = VerificationLevel.STRICT_TAJWEED,
+                                                hifzErrorPolicy = HifzErrorPolicy.STRICT_HOLD,
+                                                trackingSensitivity = 0.70f,
+                                                stayInAyahContext = true,
+                                                prioritizeForwardProgress = true,
+                                                autoSkipMinorMistakes = false,
+                                                strictHifzMode = true,
+                                                hifzHideMode = true
+                                            )
+                                            ReadingPreset.FREE_FOLLOW -> s.copy(
+                                                recitationPace = RecitationPace.FAST_HADR,
+                                                wordTrackingMode = WordTrackingMode.FREE,
+                                                verificationLevel = VerificationLevel.LENIENT_WORDS,
+                                                hifzErrorPolicy = HifzErrorPolicy.AUTO_SKIP,
+                                                trackingSensitivity = 0.52f,
+                                                stayInAyahContext = false,
+                                                prioritizeForwardProgress = false,
+                                                autoSkipMinorMistakes = true,
+                                                strictHifzMode = false
+                                            )
+                                            ReadingPreset.TEACHING -> s.copy(
+                                                recitationPace = RecitationPace.SLOW_TARTIL,
+                                                wordTrackingMode = WordTrackingMode.WORD_BY_WORD,
+                                                verificationLevel = VerificationLevel.LENIENT_WORDS,
+                                                hifzErrorPolicy = HifzErrorPolicy.STRICT_HOLD,
+                                                trackingSensitivity = 0.58f,
+                                                stayInAyahContext = true,
+                                                prioritizeForwardProgress = true,
+                                                autoSkipMinorMistakes = false,
+                                                strictHifzMode = false
+                                            )
+                                        }
+                                    }
+                                }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.White else themeColors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = if (isAr) "نمط تتبع الكلمات" else "Word Tracking Mode",

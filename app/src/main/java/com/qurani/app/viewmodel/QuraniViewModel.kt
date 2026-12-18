@@ -224,6 +224,9 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                             pendingMistakeFirstTimeMs = 0L
                             pendingMistakeTimeMs = 0L
                             _mistakeAlert.value = null
+                            if (settings.value.autoLockSurahEnabled) {
+                                _isAutoLockedSurah.value = true
+                            }
                             _lastHeardText.value = ""
                             _isVoiceSearchMode.value = false
                             _voiceSearchResults.value = emptyList()
@@ -397,12 +400,16 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _activeWordGlobalIndex.value = result.matchedIndex
                 if (cfg.hifzHideMode) {
-                    if (effectiveStrictHifz) {
-                        if (result.matchedIndex > currentIdx && result.matchedIndex <= currentIdx + 2) {
-                            _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
+                    val canReveal = !effectiveStrictHifz ||
+                        (result.matchedIndex > currentIdx && result.matchedIndex <= currentIdx + 2)
+                    if (canReveal) {
+                        val newlyRecited = if (result.matchedIndex == currentIdx + 1) {
+                            setOf(currentIdx, result.matchedIndex)
+                        } else {
+                            // Never blindly unmask unrecited intermediate words on a forward jump
+                            setOf(result.matchedIndex)
                         }
-                    } else {
-                        _revealedHifzIndices.value = _revealedHifzIndices.value + (currentIdx..result.matchedIndex).toSet()
+                        _revealedHifzIndices.value = _revealedHifzIndices.value + newlyRecited
                     }
                 }
                 val meaningfulMissed = result.missedIndices.filter { mIdx ->
@@ -764,6 +771,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onWordTapped(globalWordIndex: Int, pageNumber: Int, surahNumber: Int, ayahNumber: Int) {
         _activeWordGlobalIndex.value = globalWordIndex
+        maxReachedHifzIndex = globalWordIndex
         _missedWordIndices.value = emptySet()
         _mistakeAlert.value = null
         _hintFirstLetter.value = null

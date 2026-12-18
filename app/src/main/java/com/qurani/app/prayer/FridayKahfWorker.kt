@@ -41,7 +41,8 @@ class FridayKahfWorker(
         )
 
         val notif = NotificationCompat.Builder(applicationContext, CHANNEL_KAHF)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_qurani)
+            .setColor(0xFF0F6A4A.toInt())
             .setContentTitle("جمعة مباركة • تذكير سورة الكهف")
             .setContentText("لا تنسَ قراءة سورة الكهف اليوم والإكثار من الصلاة على النبي ﷺ")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

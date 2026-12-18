@@ -685,7 +685,20 @@ private fun AboutDeveloperCard(
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
-                        onClick = { showContactNotice = true },
+                        onClick = {
+                            if (activeTab == 0) {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://www.facebook.com/share/1Uc8Knaaeo/")
+                                        )
+                                    )
+                                }.onFailure { showContactNotice = true }
+                            } else {
+                                showContactNotice = true
+                            }
+                        },
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = emerald),
                         modifier = Modifier
