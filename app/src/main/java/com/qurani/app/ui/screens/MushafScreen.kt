@@ -3756,48 +3756,6 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(pinchToZoomEnabled = c) } }
             )
-            SettingSwitchRow(
-                title = strings.tashkeelFixLabel,
-                subtitle = strings.tashkeelFixDesc,
-                checked = settings.tashkeelFeatureFix,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(tashkeelFeatureFix = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.tashkeelFixLabel,
-                        description = strings.tashkeelFixDesc,
-                        impact = if (isAr) "يحسّن تموضع الحركات وعلامات الوقف في الخط العثماني وأميري قرآن بدون أي تأثير على الأداء." else "Improves diacritic mark positioning in Uthmanic and Amiri fonts with zero performance cost."
-                    )
-                }
-            )
-            SettingSwitchRow(
-                title = strings.uthmaniMarksFixLabel,
-                subtitle = strings.uthmaniMarksFixDesc,
-                checked = settings.uthmaniMarksFix,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(uthmaniMarksFix = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.uthmaniMarksFixLabel,
-                        description = strings.uthmaniMarksFixDesc,
-                        impact = if (isAr) "يزيل ميم الإقلاب الزائدة عن غير موضع الباء ويمنع ظهور الدائرة المنقوطة (◌) بعد الكلمات." else "Ensures Iqlab Meem only renders before Baa and removes unsupported dotted circles (◌)."
-                    )
-                }
-            )
-            SettingSwitchRow(
-                title = strings.justifyMushafLinesLabel,
-                subtitle = strings.justifyMushafLinesDesc,
-                checked = settings.justifyMushafLines,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(justifyMushafLines = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.justifyMushafLinesLabel,
-                        description = strings.justifyMushafLinesDesc,
-                        impact = if (isAr) "يستخدم فواصل آيات نصية متوافقة مع الضبط الكامل فتملأ الأسطر عرض الصفحة من اليمين إلى اليسار." else "Uses native text ayah markers so Android Justify fills every line evenly edge-to-edge."
-                    )
-                }
-            )
             val fit15Active = settings.fitMushaf15Lines && settings.readingMode == ReadingMode.READING
             Column(modifier = Modifier.alpha(if (fit15Active) 0.45f else 1f)) {
                 SettingSliderRow(
@@ -4494,13 +4452,6 @@ private fun DisplayAndRecitationSheet(
                 onCheckedChange = { c -> onUpdateSettings { it.copy(spotlightMode = c) } }
             )
             SettingSwitchRow(
-                title = strings.lineLockedMode,
-                subtitle = strings.lineLockedModeDesc,
-                checked = settings.lineLockedMode,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(lineLockedMode = c) } }
-            )
-            SettingSwitchRow(
                 title = strings.arabicPageHeadings,
                 subtitle = strings.arabicPageHeadingsDesc,
                 checked = settings.arabicPageHeadings,
@@ -4656,6 +4607,13 @@ private fun DisplayAndRecitationSheet(
                                 onCheckedChange = { c -> onUpdateSettings { it.copy(justifyMushafLines = c) } }
                             )
                             SettingSwitchRow(
+                                title = strings.lineLockedMode,
+                                subtitle = strings.lineLockedModeDesc,
+                                checked = settings.lineLockedMode,
+                                themeColors = themeColors,
+                                onCheckedChange = { c -> onUpdateSettings { it.copy(lineLockedMode = c) } }
+                            )
+                            SettingSwitchRow(
                                 title = if (isAr) "الاستجابة السريعة للميكروفون" else "Fast Mic Response",
                                 subtitle = null,
                                 checked = settings.fastResponseMode,
@@ -4670,6 +4628,7 @@ private fun DisplayAndRecitationSheet(
                                             tashkeelFeatureFix = true,
                                             uthmaniMarksFix = true,
                                             justifyMushafLines = true,
+                                            lineLockedMode = false,
                                             fastResponseMode = true
                                         )
                                     }

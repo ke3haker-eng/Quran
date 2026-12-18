@@ -263,7 +263,17 @@ object PrayerTimesManager {
         }
 
         if (fetchedBody == null) {
-            return@withContext Result.failure(lastError ?: IllegalStateException("Network error"))
+            // Instant offline astronomical fallback: never block on Aladhan HTTP 500 or missing internet
+            val localDays = PrayTimesCalculator.computeMonth(
+                year = year,
+                month1Based = month,
+                latitude = preset.latitude,
+                longitude = preset.longitude,
+                method = config.calculationMethod,
+                asrSchool = config.asrSchool
+            )
+            saveMonthlyCache(context, ym, localDays)
+            return@withContext Result.success(localDays)
         }
 
         try {
@@ -318,34 +328,45 @@ object PrayerTimesManager {
                 )
             }
 
-            val arr = JSONArray()
-            days.forEach { d ->
-                arr.put(JSONObject().apply {
-                    put("dateKey", d.dateKey)
-                    put("dayNumber", d.dayNumber)
-                    put("dayNameAr", d.dayNameAr)
-                    put("gregorianLabel", d.gregorianLabel)
-                    put("hijriLabel", d.hijriLabel)
-                    put("fajr", d.fajr)
-                    put("sunrise", d.sunrise)
-                    put("dhuhr", d.dhuhr)
-                    put("asr", d.asr)
-                    put("maghrib", d.maghrib)
-                    put("isha", d.isha)
-                })
-            }
-
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_MONTH_CACHE, arr.toString())
-                .putString(KEY_CACHED_YEAR_MONTH, ym)
-                .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
-                .apply()
-
+            saveMonthlyCache(context, ym, days)
             Result.success(days)
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            val localDays = PrayTimesCalculator.computeMonth(
+                year = year,
+                month1Based = month,
+                latitude = preset.latitude,
+                longitude = preset.longitude,
+                method = config.calculationMethod,
+                asrSchool = config.asrSchool
+            )
+            saveMonthlyCache(context, ym, localDays)
+            Result.success(localDays)
         }
+    }
+
+    private fun saveMonthlyCache(context: Context, ym: String, days: List<PrayerDay>) {
+        val arr = JSONArray()
+        days.forEach { d ->
+            arr.put(JSONObject().apply {
+                put("dateKey", d.dateKey)
+                put("dayNumber", d.dayNumber)
+                put("dayNameAr", d.dayNameAr)
+                put("gregorianLabel", d.gregorianLabel)
+                put("hijriLabel", d.hijriLabel)
+                put("fajr", d.fajr)
+                put("sunrise", d.sunrise)
+                put("dhuhr", d.dhuhr)
+                put("asr", d.asr)
+                put("maghrib", d.maghrib)
+                put("isha", d.isha)
+            })
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_MONTH_CACHE, arr.toString())
+            .putString(KEY_CACHED_YEAR_MONTH, ym)
+            .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+            .apply()
     }
 
     fun getToday(context: Context): PrayerDay? {
