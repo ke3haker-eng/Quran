@@ -26,6 +26,7 @@ object PrayerNotificationHelper {
 
     const val ACTION_PRE_PRAYER_ALERT = "com.qurani.app.ACTION_PRE_PRAYER_ALERT"
     const val ACTION_MUTE_DAILY = "com.qurani.app.ACTION_MUTE_DAILY"
+    const val ACTION_REFRESH_DAILY = "com.qurani.app.ACTION_REFRESH_DAILY"
     const val ACTION_ENABLE_SILENT = "com.qurani.app.ACTION_ENABLE_SILENT"
     const val ACTION_RESTORE_RINGER = "com.qurani.app.ACTION_RESTORE_RINGER"
     const val EXTRA_PRAYER_NAME = "extra_prayer_name"
@@ -156,6 +157,15 @@ object PrayerNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val refreshIntent = PendingIntent.getBroadcast(
+            context,
+            4,
+            Intent(context, PrayerAlarmReceiver::class.java).apply {
+                action = ACTION_REFRESH_DAILY
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val fajrRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.FAJR, cfg)
         val sunriseRaw = PrayerTimesManager.getAdjustedSunrise(today, cfg)
         val dhuhrRaw = PrayerTimesManager.getAdjustedTimeFor(today, PrayerKey.DHUHR, cfg)
@@ -191,11 +201,9 @@ object PrayerNotificationHelper {
             setTextViewText(R.id.time_maghrib, maghribRaw)
             setTextViewText(R.id.time_isha, ishaRaw)
 
-            val activeBg = 0xFF0F6A4A.toInt()
-            val normalBg = 0x00000000
-            val activeTxt = 0xFF6EE7B7.toInt()
+            val activeTxt = 0xFF7CF03A.toInt()
             val whiteTxt = 0xFFFFFFFF.toInt()
-            val dimTxt = 0xCCFFFFFF.toInt()
+            val dimTxt = 0xB8FFFFFF.toInt()
 
             val cols = listOf(
                 Triple(PrayerKey.FAJR, R.id.col_fajr, Pair(R.id.lbl_fajr, R.id.time_fajr)),
@@ -206,10 +214,16 @@ object PrayerNotificationHelper {
             )
             cols.forEach { (key, colId, ids) ->
                 val isNext = next?.key == key
-                setInt(colId, "setBackgroundColor", if (isNext) activeBg else normalBg)
+                setInt(
+                    colId,
+                    "setBackgroundResource",
+                    if (isNext) R.drawable.bg_notif_prayer_active else 0
+                )
                 setTextColor(ids.first, if (isNext) activeTxt else dimTxt)
                 setTextColor(ids.second, if (isNext) activeTxt else whiteTxt)
             }
+            setOnClickPendingIntent(R.id.notif_btn_open, openAppIntent)
+            setOnClickPendingIntent(R.id.notif_btn_refresh, refreshIntent)
             setOnClickPendingIntent(R.id.notif_btn_mute, muteIntent)
         }
 
@@ -218,7 +232,6 @@ object PrayerNotificationHelper {
             .setColor(0xFF0F6A4A.toInt())
             .setCustomContentView(collapsedView)
             .setCustomBigContentView(expandedView)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

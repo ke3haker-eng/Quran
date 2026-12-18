@@ -19,6 +19,10 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(PrayerNotificationHelper.NOTIF_ID_DAILY)
             }
+            PrayerNotificationHelper.ACTION_REFRESH_DAILY -> {
+                PrayerNotificationHelper.showOrUpdateDailyNotification(context)
+                PrayerNotificationHelper.scheduleNextPrePrayerAlarm(context)
+            }
             PrayerNotificationHelper.ACTION_ENABLE_SILENT -> {
                 PrayerNotificationHelper.enableSilentMode(context)
             }

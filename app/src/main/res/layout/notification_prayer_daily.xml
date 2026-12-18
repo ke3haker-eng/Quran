@@ -3,8 +3,11 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="#FF0D2B22"
-    android:padding="12dp"
+    android:background="@drawable/bg_notif_card"
+    android:paddingStart="14dp"
+    android:paddingEnd="14dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="10dp"
     android:layoutDirection="rtl">
 
     <!-- Header Row -->
@@ -13,7 +16,15 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingBottom="8dp">
+        android:paddingBottom="10dp">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/ic_stat_qurani"
+            android:tint="#FF7CF03A"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="قرآني" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -28,25 +39,34 @@
                 android:text="دير البلح، فلسطين"
                 android:textColor="#FFFFFFFF"
                 android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
 
             <TextView
                 android:id="@+id/notif_date"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="الجمعة • 9 رجب 1448"
-                android:textColor="#B8FFFFFF"
-                android:textSize="10.5sp" />
+                android:textColor="#B8E5D4"
+                android:textSize="10.5sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/notif_next_countdown"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="الظهر بعد 2:40"
-            android:textColor="#FF6EE7B7"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="الظهر بعد 1 س 40 د"
+            android:textColor="#FF061812"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:background="@drawable/bg_notif_badge"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp" />
     </LinearLayout>
 
     <!-- 5 Prayers + Sunrise Horizontal Row -->
@@ -55,67 +75,101 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:weightSum="6"
-        android:paddingTop="4dp"
-        android:paddingBottom="6dp">
+        android:paddingTop="2dp"
+        android:paddingBottom="8dp">
 
-        <LinearLayout android:id="@+id/col_fajr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:id="@+id/lbl_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الفجر" android:textColor="#CCFFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="05:02" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        <LinearLayout android:id="@+id/col_fajr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:id="@+id/lbl_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الفجر" android:textColor="#B8FFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_fajr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="05:02" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" android:paddingTop="2dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/col_sunrise" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الشروق" android:textColor="#99FFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_sunrise" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="06:36" android:textColor="#CCFFFFFF" android:textSize="11sp" />
+        <LinearLayout android:id="@+id/col_sunrise" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الشروق" android:textColor="#8FFFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_sunrise" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="06:36" android:textColor="#CCFFFFFF" android:textSize="11sp" android:paddingTop="2dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/col_dhuhr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:id="@+id/lbl_dhuhr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الظهر" android:textColor="#CCFFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_dhuhr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="11:39" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        <LinearLayout android:id="@+id/col_dhuhr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:id="@+id/lbl_dhuhr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الظهر" android:textColor="#B8FFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_dhuhr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="11:39" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" android:paddingTop="2dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/col_asr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:id="@+id/lbl_asr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العصر" android:textColor="#CCFFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_asr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="02:24" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        <LinearLayout android:id="@+id/col_asr" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:id="@+id/lbl_asr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العصر" android:textColor="#B8FFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_asr" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="14:24" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" android:paddingTop="2dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/col_maghrib" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:id="@+id/lbl_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المغرب" android:textColor="#CCFFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="04:42" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        <LinearLayout android:id="@+id/col_maghrib" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:id="@+id/lbl_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المغرب" android:textColor="#B8FFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_maghrib" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="16:42" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" android:paddingTop="2dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/col_isha" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="4dp" android:paddingBottom="4dp">
-            <TextView android:id="@+id/lbl_isha" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العشاء" android:textColor="#CCFFFFFF" android:textSize="10sp" />
-            <TextView android:id="@+id/time_isha" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="06:07" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" />
+        <LinearLayout android:id="@+id/col_isha" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:paddingTop="6dp" android:paddingBottom="6dp" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+            <TextView android:id="@+id/lbl_isha" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="العشاء" android:textColor="#B8FFFFFF" android:textSize="10sp" />
+            <TextView android:id="@+id/time_isha" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="18:07" android:textColor="#FFFFFFFF" android:textSize="11.5sp" android:textStyle="bold" android:paddingTop="2dp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Footer Row -->
+    <!-- Subtle Divider -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0.7dp"
+        android:background="#26FFFFFF"
+        android:layout_marginBottom="8dp" />
+
+    <!-- Interactive Action Row -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingTop="2dp">
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/notif_btn_open"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="فتح مواعيد الصلاة"
+            android:textColor="#FFFFFFFF"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:background="@drawable/bg_notif_btn"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp"
+            android:layout_marginEnd="6dp" />
+
+        <TextView
+            android:id="@+id/notif_btn_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="تحديث"
+            android:textColor="#FF7CF03A"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:background="@drawable/bg_notif_btn"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="قرآني • مواعيد الصلاة أوفلاين"
-            android:textColor="#80FFFFFF"
-            android:textSize="9.5sp" />
+            android:text="" />
 
         <TextView
             android:id="@+id/notif_btn_mute"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="كتم الإشعار"
-            android:textColor="#FF6EE7B7"
+            android:text="كتم"
+            android:textColor="#FFFCA5A5"
             android:textSize="10.5sp"
             android:textStyle="bold"
-            android:paddingStart="8dp"
-            android:paddingEnd="4dp"
-            android:paddingTop="2dp"
-            android:paddingBottom="2dp" />
+            android:background="@drawable/bg_notif_btn_mute"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="5dp"
+            android:paddingBottom="5dp" />
     </LinearLayout>
 </LinearLayout>

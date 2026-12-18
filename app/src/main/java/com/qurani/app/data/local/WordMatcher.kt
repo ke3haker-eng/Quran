@@ -30,6 +30,7 @@ class WordMatcher(
     private var pendingCrossSurahTarget: Int = -1
     private var pendingCrossSurahHits: Int = 0
     private var lastCrossSurahJumpMs: Long = 0L
+    private var lastBacktrackMs: Long = 0L
 
     private fun ensureBigramIndex(tokens: List<WordToken>) {
         if (indexedTokenCount == tokens.size && bigramIndex.isNotEmpty()) return
@@ -105,7 +106,8 @@ class WordMatcher(
         verificationLevel: VerificationLevel = VerificationLevel.BALANCED,
         stayInAyahContext: Boolean = false,
         prioritizeForwardProgress: Boolean = true,
-        strictWordByWord: Boolean = false
+        strictWordByWord: Boolean = false,
+        smartBacktrackEnabled: Boolean = true
     ): MatchResult {
         if (tokens.isEmpty() || spokenRaw.isBlank()) {
             return MatchResult(currentIndex, null, null, emptySet())
@@ -339,6 +341,66 @@ class WordMatcher(
                             return MatchResult(uniqueBackIdx, tok.pageNumber, tok.ayahNumber, emptySet())
                         }
                     }
+                }
+            }
+        }
+
+        // 1c-smart-backtrack: Ultra-fast intra-ayah self-correction (runs ONLY if forward checks did not advance).
+        // Guards: (1) 1.5s cooldown prevents ping-ponging, (2) uniqueness check requires a unique 2-word match
+        // inside the last 10 words of the same ayah, (3) if repeated, escalates to a unique 3-word match or skips.
+        if (smartBacktrackEnabled && !strictHifzMode && safeCurrent >= 2 && forwardSpoken.size >= 2) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastBacktrackMs >= 1500L) {
+                val tail2 = forwardSpoken.takeLast(2)
+                val backLimit = max(1, safeCurrent - 10)
+                var uniqueHit = -1
+                var hitCount = 0
+                for (i in (safeCurrent - 1) downTo backLimit) {
+                    val prevTok = tokens[i - 1]
+                    val currTok = tokens[i]
+                    if (currTok.surahNumber != currentSurah || currTok.ayahNumber != currentAyah) break
+                    if (prevTok.surahNumber != currentSurah || prevTok.ayahNumber != currentAyah) break
+                    if (isWordMatch(tail2[0], prevTok.normalizedText, effectiveThreshold, verificationLevel) &&
+                        isWordMatch(tail2[1], currTok.normalizedText, effectiveThreshold, verificationLevel)
+                    ) {
+                        hitCount++
+                        if (hitCount == 1) uniqueHit = i
+                        if (hitCount >= 2) break
+                    }
+                }
+                var targetIdx = if (hitCount == 1) uniqueHit else -1
+                if (hitCount >= 2 && forwardSpoken.size >= 3) {
+                    val tail3 = forwardSpoken.takeLast(3)
+                    var triHit = -1
+                    var triCount = 0
+                    for (i in (safeCurrent - 1) downTo max(2, backLimit)) {
+                        val t0 = tokens[i - 2]
+                        val t1 = tokens[i - 1]
+                        val t2 = tokens[i]
+                        if (t2.surahNumber != currentSurah || t2.ayahNumber != currentAyah) break
+                        if (t1.surahNumber != currentSurah || t1.ayahNumber != currentAyah) break
+                        if (t0.surahNumber != currentSurah || t0.ayahNumber != currentAyah) break
+                        if (isWordMatch(tail3[0], t0.normalizedText, effectiveThreshold, verificationLevel) &&
+                            isWordMatch(tail3[1], t1.normalizedText, effectiveThreshold, verificationLevel) &&
+                            isWordMatch(tail3[2], t2.normalizedText, effectiveThreshold, verificationLevel)
+                        ) {
+                            triCount++
+                            if (triCount == 1) triHit = i
+                            if (triCount >= 2) break
+                        }
+                    }
+                    if (triCount == 1) targetIdx = triHit
+                }
+                if (targetIdx >= 0) {
+                    val currTok = tokens[targetIdx]
+                    lastBacktrackMs = nowMs
+                    pendingCrossSurahHits = 0
+                    return MatchResult(
+                        matchedIndex = targetIdx,
+                        jumpedToPage = currTok.pageNumber,
+                        jumpedToAyah = currTok.ayahNumber,
+                        missedIndices = emptySet()
+                    )
                 }
             }
         }

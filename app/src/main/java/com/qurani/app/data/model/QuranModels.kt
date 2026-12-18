@@ -172,6 +172,7 @@ data class RecitationSettings(
     val justifyMushafLines: Boolean = true,
     val stayInAyahContext: Boolean = true,
     val prioritizeForwardProgress: Boolean = true,
+    val smartBacktrackEnabled: Boolean = true,
     val wordTrackingMode: WordTrackingMode = WordTrackingMode.FORWARD_PRIORITY,
     val hifzMaskStyle: HifzMaskStyle = HifzMaskStyle.SOFT_PILL,
     val floatingMicInFullscreen: Boolean = true,

@@ -82,6 +82,7 @@ class SettingsDataStore(private val context: Context) {
         val JUSTIFY_MUSHAF_LINES = booleanPreferencesKey("justify_mushaf_lines")
         val STAY_IN_AYAH_CONTEXT = booleanPreferencesKey("stay_in_ayah_context")
         val PRIORITIZE_FORWARD = booleanPreferencesKey("prioritize_forward_progress")
+        val SMART_BACKTRACK = booleanPreferencesKey("smart_backtrack_enabled")
         val WORD_TRACKING_MODE = stringPreferencesKey("word_tracking_mode")
         val HIFZ_MASK_STYLE = stringPreferencesKey("hifz_mask_style")
         val FLOATING_MIC_FULLSCREEN = booleanPreferencesKey("floating_mic_fullscreen")
@@ -147,6 +148,7 @@ class SettingsDataStore(private val context: Context) {
             justifyMushafLines = prefs[Keys.JUSTIFY_MUSHAF_LINES] ?: true,
             stayInAyahContext = prefs[Keys.STAY_IN_AYAH_CONTEXT] ?: true,
             prioritizeForwardProgress = prefs[Keys.PRIORITIZE_FORWARD] ?: true,
+            smartBacktrackEnabled = prefs[Keys.SMART_BACKTRACK] ?: true,
             wordTrackingMode = prefs[Keys.WORD_TRACKING_MODE]?.let { runCatching { WordTrackingMode.valueOf(it) }.getOrNull() } ?: WordTrackingMode.FORWARD_PRIORITY,
             hifzMaskStyle = prefs[Keys.HIFZ_MASK_STYLE]?.let { runCatching { HifzMaskStyle.valueOf(it) }.getOrNull() } ?: HifzMaskStyle.SOFT_PILL,
             floatingMicInFullscreen = prefs[Keys.FLOATING_MIC_FULLSCREEN] ?: true,
@@ -219,6 +221,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.JUSTIFY_MUSHAF_LINES] = next.justifyMushafLines
             prefs[Keys.STAY_IN_AYAH_CONTEXT] = next.stayInAyahContext
             prefs[Keys.PRIORITIZE_FORWARD] = next.prioritizeForwardProgress
+            prefs[Keys.SMART_BACKTRACK] = next.smartBacktrackEnabled
             prefs[Keys.WORD_TRACKING_MODE] = next.wordTrackingMode.name
             prefs[Keys.HIFZ_MASK_STYLE] = next.hifzMaskStyle.name
             prefs[Keys.FLOATING_MIC_FULLSCREEN] = next.floatingMicInFullscreen

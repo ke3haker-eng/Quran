@@ -294,7 +294,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     verificationLevel = effectiveVerification,
                     stayInAyahContext = effectiveStayInAyah,
                     prioritizeForwardProgress = effectivePrioritizeForward,
-                    strictWordByWord = cfg.wordTrackingMode == WordTrackingMode.WORD_BY_WORD
+                    strictWordByWord = cfg.wordTrackingMode == WordTrackingMode.WORD_BY_WORD,
+                    smartBacktrackEnabled = cfg.smartBacktrackEnabled
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
@@ -401,15 +402,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 _activeWordGlobalIndex.value = result.matchedIndex
                 if (cfg.hifzHideMode) {
                     val canReveal = !effectiveStrictHifz ||
-                        (result.matchedIndex > currentIdx && result.matchedIndex <= currentIdx + 2)
+                        (result.matchedIndex >= currentIdx && result.matchedIndex <= currentIdx + 2)
                     if (canReveal) {
-                        val newlyRecited = if (result.matchedIndex == currentIdx + 1) {
-                            setOf(currentIdx, result.matchedIndex)
-                        } else {
-                            // Never blindly unmask unrecited intermediate words on a forward jump
-                            setOf(result.matchedIndex)
-                        }
-                        _revealedHifzIndices.value = _revealedHifzIndices.value + newlyRecited
+                        // Reveal ONLY the word actually matched by speech — never unmask unspoken adjacent/gap words
+                        _revealedHifzIndices.value = _revealedHifzIndices.value + result.matchedIndex
                     }
                 }
                 val meaningfulMissed = result.missedIndices.filter { mIdx ->

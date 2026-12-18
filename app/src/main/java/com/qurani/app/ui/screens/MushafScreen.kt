@@ -1642,6 +1642,92 @@ fun MushafScreen(
                             }
                         }
                         HorizontalDivider(color = themeColors.border)
+                        val isAr = settings.language == AppLanguage.AR
+                        val clipboard = LocalClipboardManager.current
+                        val surahNameLabel = surah?.nameAr ?: ""
+                        val ayahNumAr = ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)
+                        val plainAyahText = remember(ayah.textUthmani) {
+                            ayah.textUthmani.replace(Regex("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]"), "").replace("ٱ", "ا").trim()
+                        }
+                        val copyOptions = listOf(
+                            Triple(
+                                if (isAr) "عثماني + مرجع" else "Uthmani + Ref",
+                                "﴿${ayah.textUthmani}﴾ [$surahNameLabel: $ayahNumAr]",
+                                "تم نسخ الآية بالرسم العثماني مع المرجع"
+                            ),
+                            Triple(
+                                if (isAr) "عادي بدون تشكيل" else "Plain (No Tashkeel)",
+                                "$plainAyahText ($surahNameLabel: $ayahNumAr)",
+                                "تم نسخ الآية بدون تشكيل"
+                            ),
+                            Triple(
+                                if (isAr) "نص الآية فقط" else "Ayah Text Only",
+                                ayah.textUthmani,
+                                "تم نسخ نص الآية فقط"
+                            ),
+                            Triple(
+                                if (isAr) "منشور مع التفسير" else "Post + Tafsir",
+                                buildString {
+                                    appendLine("﴿${ayah.textUthmani}﴾")
+                                    appendLine("[$surahNameLabel: $ayahNumAr]")
+                                    if (ayah.tafsirAr.isNotBlank()) {
+                                        appendLine()
+                                        appendLine("التفسير الميسر: ${ayah.tafsirAr}")
+                                    }
+                                    append("— تطبيق قرآني")
+                                },
+                                "تم نسخ الآية بصيغة منشور جاهز"
+                            )
+                        )
+                        Text(
+                            text = if (isAr) "نسخ الآية احترافياً" else "Copy Ayah",
+                            color = themeColors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            copyOptions.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    pair.forEach { (label, content, toastMsg) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = themeColors.surfaceElevated,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .border(1.dp, themeColors.border, RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    clipboard.setText(AnnotatedString(content))
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        toastMsg,
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = themeColors.accent,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFamily = QuraniFonts.uiArabic(context),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = themeColors.border)
                         Text(
                             text = ayah.tafsirAr.ifBlank { ayah.translationEn.ifBlank { "التفسير الميسر متاح بعد التحديث التلقائي." } },
                             color = themeColors.textSecondary,
@@ -4055,6 +4141,20 @@ private fun DisplayAndRecitationSheet(
                         title = strings.stayInAyahContextLabel,
                         description = strings.stayInAyahContextDesc,
                         impact = if (isAr) "يعمل في كل من التسميع الغيبي والقراءة العادية لمنع الانتقال المفاجئ عند تشابه الكلمات داخل الصفحة. أوقفه فقط إذا أردت القفز الحر لآية أخرى بالصوت." else "Keeps cursor strictly sequential in both Reading and Hifz modes. Turn off only if you want free voice jumping across ayahs on the page."
+                    )
+                }
+            )
+            SettingSwitchRow(
+                title = if (isAr) "الرجوع التلقائي عند الإعادة" else "Smart Backtrack",
+                subtitle = if (isAr) "يرجع المؤشر تلقائياً إذا عدت لتصحيح كلمة داخل نفس الآية دون احتساب خطأ" else "Rewinds cursor inside the same ayah when you repeat 2 words to self-correct",
+                checked = settings.smartBacktrackEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(smartBacktrackEnabled = c) } },
+                onLongPressHelp = {
+                    activeHelpInfo = SettingHelpInfo(
+                        title = if (isAr) "الرجوع التلقائي عند الإعادة" else "Smart Backtrack",
+                        description = if (isAr) "يعمل فقط عند عدم تقدم المؤشر للأمام، ويشترط تطابق كلمتين متتاليتين داخل نفس الآية (بحد أقصى 10 كلمات للخلف) لضمان السرعة وعدم الرجوع بالغلط." else "Runs only when forward match does not advance; requires 2 consecutive words within 10 words back in the same ayah.",
+                        impact = if (isAr) "يتوقف تلقائياً في وضع التسميع الصارم. أوقفه إذا كانت الآية تحتوي عبارات مكررة متشابهة جداً." else "Automatically paused in Strict Hifz mode. Turn off for ayahs with highly repeated phrases."
                     )
                 }
             )
