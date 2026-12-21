@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -35,6 +36,7 @@ object PrayerNotificationHelper {
     private const val ALARM_REQUEST_CODE = 7201
     private const val SILENT_START_REQUEST_CODE = 7202
     private const val SILENT_END_REQUEST_CODE = 7203
+    private const val ROLLOVER_REQUEST_CODE = 7204
     private const val SILENT_PREFS = "qurani_silent_prefs"
     private const val KEY_PREV_RINGER = "prev_ringer_mode"
     private const val SILENT_DURATION_MS = 15L * 60_000L
@@ -118,9 +120,12 @@ object PrayerNotificationHelper {
                 ).apply {
                     description = "تنبيه قبل موعد الصلاة بالوقت والصوت المخصص"
                     enableVibration(true)
-                    if (!customSoundUri.isNullOrBlank()) {
-                        runCatching { setSound(Uri.parse(customSoundUri), attrs) }
+                    val soundUri = if (!customSoundUri.isNullOrBlank()) {
+                        Uri.parse(customSoundUri)
+                    } else {
+                        Uri.parse("android.resource://${context.packageName}/${R.raw.qurani_alert_chime}")
                     }
+                    runCatching { setSound(soundUri, attrs) }
                 }
                 nm.createNotificationChannel(ch)
             }
@@ -179,21 +184,34 @@ object PrayerNotificationHelper {
             if (h > 0) "بعد $h س $m د" else "بعد $m د"
         } else ""
 
+        val chronoBase = if (next != null) {
+            SystemClock.elapsedRealtime() + (next.triggerMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+        } else {
+            SystemClock.elapsedRealtime()
+        }
+
         val collapsedView = RemoteViews(context.packageName, R.layout.notification_prayer_daily_collapsed).apply {
             setTextViewText(R.id.notif_collapsed_title, if (next != null) "التالي: ${next.key.labelAr}" else "مواعيد الصلاة اليوم")
             val nextTimeLabel = if (next != null) PrayerTimesManager.format12HourAr(next.timeText) else ""
             setTextViewText(R.id.notif_collapsed_subtitle, "${cfg.displayLocationAr.substringBefore("،")} • $nextTimeLabel")
-            setTextViewText(R.id.notif_collapsed_badge, remText.ifEmpty { today.dayNameAr })
+            if (next != null) {
+                setChronometer(R.id.notif_collapsed_chronometer, chronoBase, null, true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    setChronometerCountDown(R.id.notif_collapsed_chronometer, true)
+                }
+            }
         }
 
         val expandedView = RemoteViews(context.packageName, R.layout.notification_prayer_daily).apply {
             setTextViewText(R.id.notif_city, cfg.displayLocationAr)
             val dateLine = if (today.hijriLabel.isNotBlank()) "${today.dayNameAr} • ${today.hijriLabel}" else "${today.dayNameAr} • ${today.gregorianLabel}"
             setTextViewText(R.id.notif_date, dateLine)
-            setTextViewText(
-                R.id.notif_next_countdown,
-                if (next != null) "${next.key.labelAr} $remText" else ""
-            )
+            if (next != null) {
+                setChronometer(R.id.notif_next_chronometer, chronoBase, null, true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    setChronometerCountDown(R.id.notif_next_chronometer, true)
+                }
+            }
             setTextViewText(R.id.time_fajr, fajrRaw)
             setTextViewText(R.id.time_sunrise, sunriseRaw)
             setTextViewText(R.id.time_dhuhr, dhuhrRaw)
@@ -289,7 +307,33 @@ object PrayerNotificationHelper {
             alarmManager.cancel(pendingCancel)
         }
 
+        val rolloverCancel = PendingIntent.getBroadcast(
+            context,
+            ROLLOVER_REQUEST_CODE,
+            Intent(context, PrayerAlarmReceiver::class.java).apply {
+                action = ACTION_REFRESH_DAILY
+            },
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (rolloverCancel != null) {
+            alarmManager.cancel(rolloverCancel)
+        }
+
         val next = PrayerTimesManager.getNextPrayer(context, cfg) ?: return
+
+        // Always schedule an exact rollover refresh 2s after prayer time arrives so the countdown immediately starts for the next prayer
+        if (cfg.persistentNotification && next.triggerMillis + 2_000L > System.currentTimeMillis()) {
+            scheduleExactSafe(
+                alarmManager,
+                next.triggerMillis + 2_000L,
+                PendingIntent.getBroadcast(
+                    context,
+                    ROLLOVER_REQUEST_CODE,
+                    Intent(context, PrayerAlarmReceiver::class.java).apply { action = ACTION_REFRESH_DAILY },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+        }
 
         // Schedule automatic silent window for the next prayer if enabled
         cancelSilentAlarms(alarmManager, context)
@@ -372,5 +416,13 @@ object PrayerNotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIF_ID_DAILY)
         nm.cancel(NOTIF_ID_ALERT)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val rolloverPi = PendingIntent.getBroadcast(
+            context,
+            ROLLOVER_REQUEST_CODE,
+            Intent(context, PrayerAlarmReceiver::class.java).apply { action = ACTION_REFRESH_DAILY },
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (rolloverPi != null) alarmManager.cancel(rolloverPi)
     }
 }

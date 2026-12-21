@@ -11,6 +11,7 @@ import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.CustomTextEntity
 import com.qurani.app.data.local.QuraniDatabase
 import com.qurani.app.data.local.QuranRepository
+import com.qurani.app.data.local.RecitationRecorder
 import com.qurani.app.data.local.RecitationSessionEntity
 import com.qurani.app.data.local.SettingsDataStore
 import com.qurani.app.data.local.WordMatcher
@@ -68,6 +69,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private val audioDownloader = SurahAudioDownloader(application)
     private val voicePackDownloader = VoicePackDownloader(application)
     private val fontPackManager = FontPackManager(application)
+    private val recitationRecorder = RecitationRecorder(application)
     private val matcher = WordMatcher(lookaheadWindow = 8)
 
     val settings: StateFlow<RecitationSettings> = settingsStore.settingsFlow
@@ -269,8 +271,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 val rawLockSurah = cfg.lockSurahNoJump || _isAutoLockedSurah.value
                 val effectiveLockSurah = if (rawLockSurah && cfg.autoAdvanceOnSurahEnd && isAtSurahBoundary) false else rawLockSurah
-                val effectiveStrictHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD
+                val effectiveStrictHoldOnly = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD
+                val effectiveStrictHoldBacktrack = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.STRICT_HOLD_BACKTRACK
+                val effectiveStrictHifz = effectiveStrictHoldOnly || effectiveStrictHoldBacktrack
                 val effectiveAccurateHifz = cfg.hifzHideMode && cfg.hifzErrorPolicy == HifzErrorPolicy.ACCURATE_COUNT
+                val effectiveSmartBacktrack = cfg.smartBacktrackEnabled && !effectiveStrictHoldOnly
                 val effectiveVerification = cfg.verificationLevel
                 val effectiveStayInAyah = when (cfg.wordTrackingMode) {
                     WordTrackingMode.WORD_BY_WORD -> true
@@ -295,7 +300,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     stayInAyahContext = effectiveStayInAyah,
                     prioritizeForwardProgress = effectivePrioritizeForward,
                     strictWordByWord = cfg.wordTrackingMode == WordTrackingMode.WORD_BY_WORD,
-                    smartBacktrackEnabled = cfg.smartBacktrackEnabled
+                    smartBacktrackEnabled = effectiveSmartBacktrack,
+                    mutashabihatStrictGuard = cfg.mutashabihatStrictGuard
                 )
 
                 if (result.matchedIndex != currentIdx || result.mistakeAlert == null) {
@@ -386,6 +392,14 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                                         it.spokenWord == rec.spokenWord
                                 }
                                 if (!dup) {
+                                    runCatching {
+                                        recitationRecorder.addMistakeStamp(
+                                            surahNumber = result.mistakeAlert.surahNumber,
+                                            ayahNumber = result.mistakeAlert.ayahNumber,
+                                            expectedWord = result.mistakeAlert.expectedWord,
+                                            spokenWord = result.mistakeAlert.spokenWord
+                                        )
+                                    }
                                     _hifzRangeSession.value = rng.copy(
                                         mistakesCount = rng.mistakesCount + 1,
                                         mistakes = rng.mistakes + rec
@@ -400,6 +414,17 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     speechEngine.trimConsumedAudio()
                 }
                 _activeWordGlobalIndex.value = result.matchedIndex
+                val finishedTok = tokens.getOrNull(result.matchedIndex)
+                val nextPageFirstTok = tokens.getOrNull(result.matchedIndex + 1)
+                val activeRng = _hifzRangeSession.value
+                val nextWithinRng = activeRng == null || nextPageFirstTok == null || nextPageFirstTok.globalIndex <= activeRng.endGlobalWordIndex
+                if (finishedTok != null && nextPageFirstTok != null &&
+                    nextPageFirstTok.pageNumber == finishedTok.pageNumber + 1 &&
+                    finishedTok.pageNumber == _currentPageNumber.value &&
+                    nextWithinRng
+                ) {
+                    _currentPageNumber.value = nextPageFirstTok.pageNumber
+                }
                 if (cfg.hifzHideMode) {
                     val canReveal = !effectiveStrictHifz ||
                         (result.matchedIndex >= currentIdx && result.matchedIndex <= currentIdx + 2)
@@ -410,8 +435,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val meaningfulMissed = result.missedIndices.filter { mIdx ->
                     val normLen = tokens.getOrNull(mIdx)?.normalizedText?.length ?: 0
-                    normLen >= 3
+                    normLen >= 2
                 }.toSet()
+                if (meaningfulMissed.isNotEmpty() && cfg.hifzErrorPolicy != HifzErrorPolicy.FREE_FLOW) {
+                    _missedWordIndices.value = _missedWordIndices.value + meaningfulMissed
+                }
 
                 _hifzRangeSession.value?.let { rng ->
                     if (!rng.completed) {
@@ -439,8 +467,13 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                             if (nextStartTok != null) {
                                 _currentPageNumber.value = nextStartTok.pageNumber
                             }
+                            _pendingScrollToSurah.value = nextSeg.surahNumber
                             _activeWordGlobalIndex.value = nextSeg.startGlobalWordIndex
                             maxReachedHifzIndex = nextSeg.startGlobalWordIndex
+                            pendingMistakeIndex = -1
+                            pendingMistakeHits = 0
+                            pendingMistakeFirstTimeMs = 0L
+                            speechEngine.trimConsumedAudio()
                             _hifzRangeSession.value = rng.copy(
                                 surahNumber = nextSeg.surahNumber,
                                 surahNameAr = nextSeg.surahNameAr,
@@ -797,7 +830,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             repository.getPage(_currentPageNumber.value)?.ayahs?.firstOrNull()?.words?.firstOrNull()?.globalIndex ?: 0
         }
         val cfg = settings.value
-        if (cfg.hifzHideMode && cfg.strictHifzMode && _hintFirstLetter.value == null) {
+        if (cfg.hifzHideMode && (cfg.strictHifzMode || cfg.hintFirstLetterOnly) && _hintFirstLetter.value == null) {
             val tok = tokens[nextIdx]
             val firstChar = tok.normalizedText.firstOrNull()?.toString() ?: tok.originalText.take(1)
             _hintFirstLetter.value = "$firstChar..."
@@ -997,6 +1030,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             }
             sessionStartMillis = System.currentTimeMillis()
             sessionStartWordIndex = _activeWordGlobalIndex.value.coerceAtLeast(0)
+            val recCfg = settings.value
+            if (recCfg.recordRecitationAudioEnabled) {
+                recitationRecorder.pruneOldRecordings(recCfg.recordingAutoDeleteDays)
+                recitationRecorder.startRecording("تسميع ص${_currentPageNumber.value}")
+            }
             maxReachedHifzIndex = _activeWordGlobalIndex.value
             pendingMistakeIndex = -1
             pendingMistakeHits = 0
@@ -1015,6 +1053,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stopRecitation() {
+        runCatching { recitationRecorder.stopAndSave("جلسة تسميع") }
         speechEngine.stopListening()
         _lastHeardText.value = ""
         _mistakeAlert.value = null

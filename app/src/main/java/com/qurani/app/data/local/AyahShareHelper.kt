@@ -12,6 +12,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
 import com.qurani.app.data.model.Ayah
+import com.qurani.app.data.model.AyahCardTheme
 import com.qurani.app.data.model.MushafFontStyle
 import com.qurani.app.ui.theme.QuraniFonts
 import java.io.File
@@ -26,50 +27,127 @@ object AyahShareHelper {
         fontStyle: MushafFontStyle,
         isDark: Boolean
     ) {
+        shareAyahRangeCard(
+            context = context,
+            ayahs = listOf(ayah),
+            surahNameAr = surahNameAr,
+            fontStyle = fontStyle,
+            isDark = isDark
+        )
+    }
+
+    fun shareAyahRangeCard(
+        context: Context,
+        ayahs: List<Ayah>,
+        surahNameAr: String,
+        fontStyle: MushafFontStyle,
+        isDark: Boolean,
+        cardTheme: AyahCardTheme = if (isDark) AyahCardTheme.DARK else AyahCardTheme.SEPIA,
+        customFooter: String = ""
+    ) {
+        if (ayahs.isEmpty()) return
+        val sorted = ayahs.sortedBy { it.numberInSurah }
+        val first = sorted.first()
+        val last = sorted.last()
+        val isSingle = sorted.size == 1
+
         val width = 1080
         val padding = 88
         val contentWidth = width - padding * 2
 
-        val bgColor = if (isDark) Color.parseColor("#16181D") else Color.parseColor("#F5ECD8")
-        val cardColor = if (isDark) Color.parseColor("#20232A") else Color.parseColor("#FAF6EC")
-        val textColor = if (isDark) Color.parseColor("#F6F7F9") else Color.parseColor("#141518")
-        val accentColor = Color.parseColor("#C59B38")
-        val secondaryColor = if (isDark) Color.parseColor("#9BA1AE") else Color.parseColor("#6B707B")
+        val bgColor = when (cardTheme) {
+            AyahCardTheme.DARK -> Color.parseColor("#0D1519")
+            AyahCardTheme.EMERALD -> Color.parseColor("#062319")
+            AyahCardTheme.LIGHT -> Color.parseColor("#F3F4F6")
+            AyahCardTheme.SEPIA -> Color.parseColor("#F5ECD8")
+        }
+        val cardColor = when (cardTheme) {
+            AyahCardTheme.DARK -> Color.parseColor("#162126")
+            AyahCardTheme.EMERALD -> Color.parseColor("#0D3B2C")
+            AyahCardTheme.LIGHT -> Color.parseColor("#FFFFFF")
+            AyahCardTheme.SEPIA -> Color.parseColor("#FAF6EC")
+        }
+        val textColor = when (cardTheme) {
+            AyahCardTheme.DARK, AyahCardTheme.EMERALD -> Color.parseColor("#F8FAFC")
+            AyahCardTheme.LIGHT, AyahCardTheme.SEPIA -> Color.parseColor("#141518")
+        }
+        val accentColor = when (cardTheme) {
+            AyahCardTheme.EMERALD -> Color.parseColor("#E0B85A")
+            AyahCardTheme.LIGHT -> Color.parseColor("#0E8A5F")
+            else -> Color.parseColor("#C59B38")
+        }
+        val secondaryColor = when (cardTheme) {
+            AyahCardTheme.DARK -> Color.parseColor("#A0AAB4")
+            AyahCardTheme.EMERALD -> Color.parseColor("#B5DDD0")
+            AyahCardTheme.LIGHT -> Color.parseColor("#5B636E")
+            AyahCardTheme.SEPIA -> Color.parseColor("#6B707B")
+        }
 
         val mushafTf = QuraniFonts.mushafTypeface(context, fontStyle)
+        val firstNumAr = ArabicNormalizer.toArabicIndicDigits(first.numberInSurah)
+        val lastNumAr = ArabicNormalizer.toArabicIndicDigits(last.numberInSurah)
+
+        // Build clean combined passage text (no ornate bracket glyphs that render as vertical [ ] in Hafs/KFGQPC fonts)
+        val stripZero = fontStyle == MushafFontStyle.UTHMANIC_HAFS || fontStyle == MushafFontStyle.KFGQPC_HAFS_V30 || fontStyle == MushafFontStyle.MADANI_15_QPC
+        val combinedText = if (isSingle) {
+            UthmaniTextSanitizer.sanitizeAyahText(first.textUthmani.trim(), fixMarks = true, stripRoundedZero = stripZero)
+        } else {
+            sorted.joinToString("  ") { a ->
+                val num = ArabicNormalizer.toArabicIndicDigits(a.numberInSurah)
+                val clean = UthmaniTextSanitizer.sanitizeAyahText(a.textUthmani.trim(), fixMarks = true, stripRoundedZero = stripZero)
+                "$clean ($num)"
+            }
+        }
+
+        // Auto-scale Arabic font size cleanly by total length & ayah count
+        val totalLen = combinedText.length
+        val autoTextSize = when {
+            isSingle && totalLen <= 75 -> 58f
+            isSingle && totalLen <= 140 -> 52f
+            totalLen <= 180 -> 48f
+            totalLen <= 320 -> 42f
+            totalLen <= 520 -> 36f
+            totalLen <= 820 -> 32f
+            totalLen <= 1200 -> 28f
+            else -> 25f
+        }
+        val lineMult = if (autoTextSize >= 44f) 1.38f else 1.34f
+        val lineExtra = if (autoTextSize >= 44f) 16f else 12f
 
         val ayahPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
-            textSize = 54f
+            textSize = autoTextSize
             typeface = mushafTf
+            fontFeatureSettings = "kern, liga, mark, mkmk"
         }
 
-        val ayahFormatted = "${ayah.textUthmani} ﴿${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}﴾"
         val ayahLayout = StaticLayout.Builder.obtain(
-            ayahFormatted, 0, ayahFormatted.length, ayahPaint, contentWidth - 40
+            combinedText, 0, combinedText.length, ayahPaint, contentWidth - 44
         )
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(14f, 1.35f)
+            .setLineSpacing(lineExtra, lineMult)
             .build()
 
         val translationPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = secondaryColor
-            textSize = 30f
+            textSize = if (isSingle) 30f else 24f
         }
-        val translationLayout = if (ayah.translationEn.isNotBlank()) {
+        val translationLayout = if (isSingle && first.translationEn.isNotBlank()) {
             StaticLayout.Builder.obtain(
-                ayah.translationEn, 0, ayah.translationEn.length, translationPaint, contentWidth - 40
+                first.translationEn, 0, first.translationEn.length, translationPaint, contentWidth - 56
             )
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(6f, 1.25f)
+                .setLineSpacing(8f, 1.28f)
                 .build()
         } else null
 
-        val headerHeight = 140
-        val footerHeight = 120
-        val transHeight = (translationLayout?.height ?: 0) + if (translationLayout != null) 48 else 0
-        val totalHeight = (headerHeight + ayahLayout.height + transHeight + footerHeight + padding * 2)
-            .coerceAtLeast(720)
+        val headerAreaH = 152f
+        val footerAreaH = 130f
+        val transGap = if (translationLayout != null) 42f else 0f
+        val transH = translationLayout?.height?.toFloat() ?: 0f
+        val blockH = ayahLayout.height.toFloat() + transGap + transH
+
+        val totalHeight = (headerAreaH + blockH + footerAreaH + padding * 2).toInt().coerceIn(820, 2400)
 
         val bitmap = Bitmap.createBitmap(width, totalHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -86,27 +164,31 @@ object AyahShareHelper {
         }
         canvas.drawRoundRect(cardRect, 40f, 40f, borderPaint)
 
+        val headerTitle = if (isSingle) {
+            "$surahNameAr  •  آية $firstNumAr"
+        } else {
+            "$surahNameAr  •  الآيات $firstNumAr - $lastNumAr"
+        }
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
             textSize = 36f
             textAlign = Paint.Align.CENTER
             typeface = mushafTf
         }
-        canvas.drawText(
-            "$surahNameAr  •  آية ${ArabicNormalizer.toArabicIndicDigits(ayah.numberInSurah)}",
-            width / 2f,
-            130f,
-            headerPaint
-        )
+        canvas.drawText(headerTitle, width / 2f, 136f, headerPaint)
+
+        val availTop = 44f + headerAreaH
+        val availBot = totalHeight - 44f - footerAreaH
+        val startY = availTop + ((availBot - availTop) - blockH) / 2f
 
         canvas.save()
-        canvas.translate((padding + 20).toFloat(), (padding + 100).toFloat())
+        canvas.translate((padding + 22).toFloat(), startY)
         ayahLayout.draw(canvas)
         canvas.restore()
 
         if (translationLayout != null) {
             canvas.save()
-            canvas.translate((padding + 20).toFloat(), (padding + 100 + ayahLayout.height + 36).toFloat())
+            canvas.translate((padding + 28).toFloat(), startY + ayahLayout.height + transGap)
             translationLayout.draw(canvas)
             canvas.restore()
         }
@@ -116,20 +198,27 @@ object AyahShareHelper {
             textSize = 26f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("تطبيق قرآني — Qurani", width / 2f, (totalHeight - 82).toFloat(), footerPaint)
+        val footerText = customFooter.trim().ifBlank { "تطبيق قرآني — Qurani" }
+        canvas.drawText(footerText, width / 2f, (totalHeight - 86).toFloat(), footerPaint)
 
         val outDir = File(context.cacheDir, "shared_ayahs").apply { mkdirs() }
-        val outFile = File(outDir, "ayah_${ayah.surahNumber}_${ayah.numberInSurah}.png")
+        val fileName = if (isSingle) {
+            "ayah_${first.surahNumber}_${first.numberInSurah}.png"
+        } else {
+            "ayah_${first.surahNumber}_${first.numberInSurah}_${last.numberInSurah}.png"
+        }
+        val outFile = File(outDir, fileName)
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
         bitmap.recycle()
 
+        val shareRef = if (isSingle) "[$surahNameAr: $firstNumAr]" else "[$surahNameAr: $firstNumAr-$lastNumAr]"
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, "$ayahFormatted\n[$surahNameAr: ${ayah.numberInSurah}]")
+            putExtra(Intent.EXTRA_TEXT, "$combinedText\n$shareRef")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(shareIntent, surahNameAr).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

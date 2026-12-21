@@ -4,27 +4,19 @@
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:background="@drawable/bg_notif_card"
-    android:paddingStart="14dp"
-    android:paddingEnd="14dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp"
+    android:background="@android:color/transparent"
+    android:paddingStart="6dp"
+    android:paddingEnd="6dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp"
     android:layoutDirection="rtl">
-
-    <ImageView
-        android:layout_width="22dp"
-        android:layout_height="22dp"
-        android:src="@drawable/ic_stat_qurani"
-        android:tint="#FF7CF03A"
-        android:layout_marginEnd="10dp"
-        android:contentDescription="قرآني" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:layout_marginEnd="8dp">
+        android:layout_marginEnd="10dp">
 
         <TextView
             android:id="@+id/notif_collapsed_title"
@@ -32,7 +24,7 @@
             android:layout_height="wrap_content"
             android:text="التالي: الظهر"
             android:textColor="#FFFFFFFF"
-            android:textSize="14sp"
+            android:textSize="15.5sp"
             android:textStyle="bold"
             android:maxLines="1"
             android:ellipsize="end" />
@@ -41,24 +33,25 @@
             android:id="@+id/notif_collapsed_subtitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="دير البلح • 11:39 ص"
-            android:textColor="#B8E5D4"
-            android:textSize="11.5sp"
+            android:text="دير البلح • 11:40 ص"
+            android:textColor="#C2EADF"
+            android:textSize="12.5sp"
+            android:paddingTop="1dp"
             android:maxLines="1"
             android:ellipsize="end" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/notif_collapsed_badge"
+    <Chronometer
+        android:id="@+id/notif_collapsed_chronometer"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="بعد 1 س 33 د"
-        android:textColor="#FF061812"
-        android:textSize="11sp"
+        android:textColor="#FF051A13"
+        android:textSize="14sp"
         android:textStyle="bold"
         android:background="@drawable/bg_notif_badge"
-        android:paddingStart="11dp"
-        android:paddingEnd="11dp"
-        android:paddingTop="5dp"
-        android:paddingBottom="5dp" />
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:layoutDirection="ltr" />
 </LinearLayout>

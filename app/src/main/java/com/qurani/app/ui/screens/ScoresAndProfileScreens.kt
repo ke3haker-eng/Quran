@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -164,7 +165,8 @@ fun ProfileScreen(
             .fillMaxSize()
             .background(themeColors.background)
             .verticalScroll(rememberScrollState())
-            .padding(top = 54.dp, start = 20.dp, end = 20.dp, bottom = 120.dp),
+            .statusBarsPadding()
+            .padding(top = 18.dp, start = 20.dp, end = 20.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Row(
@@ -414,6 +416,66 @@ fun ProfileScreen(
                     fontSize = 13.sp,
                     fontFamily = QuraniFonts.uiArabic(context)
                 )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = themeColors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(20.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (settings.language == AppLanguage.AR) "نسخة احتياطية للإعدادات" else "Settings Backup",
+                    color = themeColors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = if (settings.language == AppLanguage.AR) "تصدير ملخص إعداداتك الحالية كملف JSON للمشاركة أو الحفظ" else "Export your current preferences as a shareable JSON snapshot",
+                    color = themeColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                OutlinedButton(
+                    onClick = {
+                        val json = buildString {
+                            appendLine("{")
+                            appendLine("  \"app\": \"Qurani\",")
+                            appendLine("  \"userName\": \"${settings.userName.replace("\"", "")}\",")
+                            appendLine("  \"lastSurah\": ${settings.lastSurah},")
+                            appendLine("  \"lastAyah\": ${settings.lastAyah},")
+                            appendLine("  \"lastPage\": ${settings.lastPage},")
+                            appendLine("  \"trackingSensitivity\": ${settings.trackingSensitivity},")
+                            appendLine("  \"wordTrackingMode\": \"${settings.wordTrackingMode.name}\",")
+                            appendLine("  \"hifzErrorPolicy\": \"${settings.hifzErrorPolicy.name}\",")
+                            appendLine("  \"hifzRevealEffect\": \"${settings.hifzRevealEffect.name}\",")
+                            appendLine("  \"hintFirstLetterOnly\": ${settings.hintFirstLetterOnly},")
+                            appendLine("  \"smartBacktrackEnabled\": ${settings.smartBacktrackEnabled}")
+                            appendLine("}")
+                        }
+                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, "Qurani Backup")
+                            putExtra(android.content.Intent.EXTRA_TEXT, json)
+                        }
+                        context.startActivity(
+                            android.content.Intent.createChooser(shareIntent, "نسخة احتياطية")
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (settings.language == AppLanguage.AR) "تصدير ومشاركة النسخة الاحتياطية" else "Export Backup",
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
             }
         }
         AboutDeveloperCard(themeColors = themeColors, strings = strings)

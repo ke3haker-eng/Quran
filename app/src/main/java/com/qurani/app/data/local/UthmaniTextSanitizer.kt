@@ -78,4 +78,21 @@ object UthmaniTextSanitizer {
         }
         return sb.toString()
     }
+
+    fun sanitizeAyahText(
+        ayahText: String,
+        fixMarks: Boolean = true,
+        stripRoundedZero: Boolean = true
+    ): String {
+        if (!fixMarks || ayahText.isEmpty()) return ayahText
+        val parts = ayahText.split(' ')
+        return parts.mapIndexed { idx, tok ->
+            sanitizeToken(
+                tokenText = tok,
+                nextTokenText = parts.getOrNull(idx + 1),
+                fixMarks = true,
+                isUthmanicHafsFont = stripRoundedZero
+            )
+        }.joinToString(" ")
+    }
 }

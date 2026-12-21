@@ -14,6 +14,7 @@ import com.qurani.app.data.model.RecitationHistoryRecord
 import org.json.JSONArray
 import org.json.JSONObject
 import com.qurani.app.data.model.HifzErrorPolicy
+import com.qurani.app.data.model.HifzRevealEffect
 import com.qurani.app.data.model.WordTrackingMode
 import com.qurani.app.data.model.HifzMaskStyle
 import com.qurani.app.data.model.PageTransitionStyle
@@ -46,6 +47,14 @@ class SettingsDataStore(private val context: Context) {
         val FOLLOW_RECITATION = booleanPreferencesKey("follow_recitation")
         val SHOW_MISTAKES = booleanPreferencesKey("show_mistakes")
         val LOCK_SURAH_NO_JUMP = booleanPreferencesKey("lock_surah_no_jump")
+        val MUTASHABIHAT_STRICT_GUARD = booleanPreferencesKey("mutashabihat_strict_guard")
+        val SHOW_NEXT_PAGE_HINT = booleanPreferencesKey("show_next_page_hint_hifz")
+        val RECORD_AUDIO_ENABLED = booleanPreferencesKey("record_recitation_audio")
+        val RECORDING_AUTO_DELETE_DAYS = intPreferencesKey("recording_auto_delete_days")
+        val SHOW_SAJDAH_MARKS = booleanPreferencesKey("show_sajdah_marks")
+        val SHOW_KHATMAH_TOP_BAR = booleanPreferencesKey("show_khatmah_top_bar")
+        val AUTO_CALIBRATE_MIC = booleanPreferencesKey("auto_calibrate_mic")
+        val ERROR_HAPTIC_ENABLED = booleanPreferencesKey("error_haptic_enabled")
         val AUTO_LOCK_SURAH = booleanPreferencesKey("auto_lock_surah")
         val AUTO_ADVANCE_SURAH_END = booleanPreferencesKey("auto_advance_surah_end")
         val RECITATION_HISTORY_JSON = stringPreferencesKey("recitation_history_json")
@@ -53,6 +62,8 @@ class SettingsDataStore(private val context: Context) {
         val STRICT_HIFZ_MODE = booleanPreferencesKey("strict_hifz_mode")
         val HIFZ_ERROR_POLICY = stringPreferencesKey("hifz_error_policy")
         val HIFZ_REVEAL_ANIMATION = booleanPreferencesKey("hifz_reveal_animation")
+        val HIFZ_REVEAL_EFFECT = stringPreferencesKey("hifz_reveal_effect")
+        val HINT_FIRST_LETTER_ONLY = booleanPreferencesKey("hint_first_letter_only")
         val PAGE_TRANSITION_STYLE = stringPreferencesKey("page_transition_style")
         val FAST_RESPONSE_MODE = booleanPreferencesKey("fast_response_mode")
         val VERIFICATION_LEVEL = stringPreferencesKey("verification_level")
@@ -113,12 +124,22 @@ class SettingsDataStore(private val context: Context) {
             followRecitation = prefs[Keys.FOLLOW_RECITATION] ?: true,
             showMistakes = prefs[Keys.SHOW_MISTAKES] ?: false,
             lockSurahNoJump = prefs[Keys.LOCK_SURAH_NO_JUMP] ?: true,
+            mutashabihatStrictGuard = prefs[Keys.MUTASHABIHAT_STRICT_GUARD] ?: true,
+            showNextPageHintInHifz = prefs[Keys.SHOW_NEXT_PAGE_HINT] ?: false,
+            recordRecitationAudioEnabled = prefs[Keys.RECORD_AUDIO_ENABLED] ?: false,
+            recordingAutoDeleteDays = prefs[Keys.RECORDING_AUTO_DELETE_DAYS] ?: 14,
+            showSajdahMarks = prefs[Keys.SHOW_SAJDAH_MARKS] ?: true,
+            showKhatmahTopProgressBar = prefs[Keys.SHOW_KHATMAH_TOP_BAR] ?: true,
+            autoCalibrateMicSensitivity = prefs[Keys.AUTO_CALIBRATE_MIC] ?: false,
+            errorHapticEnabled = prefs[Keys.ERROR_HAPTIC_ENABLED] ?: true,
             autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
             autoAdvanceOnSurahEnd = prefs[Keys.AUTO_ADVANCE_SURAH_END] ?: true,
             noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
             strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: false,
             hifzErrorPolicy = prefs[Keys.HIFZ_ERROR_POLICY]?.let { runCatching { HifzErrorPolicy.valueOf(it) }.getOrNull() } ?: HifzErrorPolicy.ACCURATE_COUNT,
             hifzRevealAnimationEnabled = prefs[Keys.HIFZ_REVEAL_ANIMATION] ?: true,
+            hifzRevealEffect = prefs[Keys.HIFZ_REVEAL_EFFECT]?.let { runCatching { HifzRevealEffect.valueOf(it) }.getOrNull() } ?: HifzRevealEffect.FADE,
+            hintFirstLetterOnly = prefs[Keys.HINT_FIRST_LETTER_ONLY] ?: false,
             pageTransitionStyle = prefs[Keys.PAGE_TRANSITION_STYLE]?.let { runCatching { PageTransitionStyle.valueOf(it) }.getOrNull() } ?: PageTransitionStyle.BOOK_CURL,
             fastResponseMode = prefs[Keys.FAST_RESPONSE_MODE] ?: true,
             verificationLevel = prefs[Keys.VERIFICATION_LEVEL]?.let { runCatching { VerificationLevel.valueOf(it) }.getOrNull() } ?: VerificationLevel.LENIENT_WORDS,
@@ -186,12 +207,22 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.FOLLOW_RECITATION] = next.followRecitation
             prefs[Keys.SHOW_MISTAKES] = next.showMistakes
             prefs[Keys.LOCK_SURAH_NO_JUMP] = next.lockSurahNoJump
+            prefs[Keys.MUTASHABIHAT_STRICT_GUARD] = next.mutashabihatStrictGuard
+            prefs[Keys.SHOW_NEXT_PAGE_HINT] = next.showNextPageHintInHifz
+            prefs[Keys.RECORD_AUDIO_ENABLED] = next.recordRecitationAudioEnabled
+            prefs[Keys.RECORDING_AUTO_DELETE_DAYS] = next.recordingAutoDeleteDays
+            prefs[Keys.SHOW_SAJDAH_MARKS] = next.showSajdahMarks
+            prefs[Keys.SHOW_KHATMAH_TOP_BAR] = next.showKhatmahTopProgressBar
+            prefs[Keys.AUTO_CALIBRATE_MIC] = next.autoCalibrateMicSensitivity
+            prefs[Keys.ERROR_HAPTIC_ENABLED] = next.errorHapticEnabled
             prefs[Keys.AUTO_LOCK_SURAH] = next.autoLockSurahEnabled
             prefs[Keys.AUTO_ADVANCE_SURAH_END] = next.autoAdvanceOnSurahEnd
             prefs[Keys.NOISE_SUPPRESSION] = next.noiseSuppressionEnabled
             prefs[Keys.STRICT_HIFZ_MODE] = next.strictHifzMode
             prefs[Keys.HIFZ_ERROR_POLICY] = next.hifzErrorPolicy.name
             prefs[Keys.HIFZ_REVEAL_ANIMATION] = next.hifzRevealAnimationEnabled
+            prefs[Keys.HIFZ_REVEAL_EFFECT] = next.hifzRevealEffect.name
+            prefs[Keys.HINT_FIRST_LETTER_ONLY] = next.hintFirstLetterOnly
             prefs[Keys.PAGE_TRANSITION_STYLE] = next.pageTransitionStyle.name
             prefs[Keys.FAST_RESPONSE_MODE] = next.fastResponseMode
             prefs[Keys.VERIFICATION_LEVEL] = next.verificationLevel.name
