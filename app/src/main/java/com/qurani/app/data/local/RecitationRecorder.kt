@@ -123,6 +123,17 @@ class RecitationRecorder(private val context: Context) {
         )
         stamps.clear()
         saveMeta(meta)
+        runCatching {
+            val safeLabel = title.replace(Regex("[^a-zA-Z0-9\u0600-\u06FF_-]"), "_").take(24).ifBlank { "Rec" }
+            val exportName = QuraniStorageHelper.uniqueAudioName(safeLabel)
+            QuraniStorageHelper.copyFileToDownloads(
+                context = context,
+                sourceFile = file,
+                subDir = QuraniStorageHelper.SUBDIR_AUDIO,
+                displayName = exportName,
+                mimeType = "audio/mp4"
+            )
+        }
         return meta
     }
 

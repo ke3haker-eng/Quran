@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,7 +50,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +74,15 @@ import com.qurani.app.data.local.AzkarData
 import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.CustomTextEntity
 import com.qurani.app.data.local.MutashabihatData
+import android.content.Intent
+import android.media.MediaPlayer
+import androidx.core.content.FileProvider
+import com.qurani.app.data.local.QuraniStorageHelper
+import com.qurani.app.data.local.RecitationRecorder
 import com.qurani.app.data.local.RecitationSessionEntity
+import com.qurani.app.voice.OnlineReciterCatalog
+import com.qurani.app.voice.ReciterInfo
+import kotlinx.coroutines.launch
 import com.qurani.app.data.model.AppLanguage
 import com.qurani.app.data.model.RecitationHistoryRecord
 import androidx.compose.material3.Checkbox
@@ -139,6 +153,8 @@ fun PracticeScreen(
     var showAudioManager by remember { mutableStateOf(false) }
     var showHifzRangeDialog by remember { mutableStateOf(false) }
     var showRecitationHistory by remember { mutableStateOf(false) }
+    var showRecordingsManager by remember { mutableStateOf(false) }
+    var showDownloadsLibrary by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -156,7 +172,7 @@ fun PracticeScreen(
             .fillMaxSize()
             .background(themeColors.background)
             .verticalScroll(rememberScrollState())
-            .padding(top = 48.dp, start = 18.dp, end = 18.dp, bottom = 120.dp),
+            .padding(top = 48.dp, start = 18.dp, end = 18.dp, bottom = 148.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Row(
@@ -324,7 +340,20 @@ fun PracticeScreen(
             fontFamily = QuraniFonts.uiArabic(context)
         )
 
-        // Featured Hifz Range + Recitation History Row
+        // Theme-reactive vector hero artwork (Open Quran + golden sound waveform)
+        PracticeHeroArtwork(
+            themeColors = themeColors,
+            isAr = settings.language == AppLanguage.AR
+        )
+
+        // Group 1: Hifz & Recitation
+        Text(
+            text = if (settings.language == AppLanguage.AR) "التسميع والحفظ" else "Hifz & Recitation",
+            color = themeColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = QuraniFonts.uiArabic(context)
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -350,8 +379,22 @@ fun PracticeScreen(
                 onClick = { showRecitationHistory = true }
             )
         }
+        PracticeActionCard(
+            title = strings.reciteTogetherTitle,
+            subtitle = strings.reciteTogetherSubtitle,
+            iconRes = R.drawable.ic_profile,
+            themeColors = themeColors,
+            onClick = { showReciteTogether = true }
+        )
 
-        // 2-Column Bento Grid for Core Training & Audio
+        // Group 2: Audio & Files
+        Text(
+            text = if (settings.language == AppLanguage.AR) "الصوتيات والملفات" else "Audio & Files",
+            color = themeColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = QuraniFonts.uiArabic(context)
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -375,7 +418,48 @@ fun PracticeScreen(
                 onClick = { showAudioManager = true }
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val recCount = remember(showRecordingsManager) {
+                RecitationRecorder(context).listRecordings().size
+            }
+            BentoActionTile(
+                title = if (settings.language == AppLanguage.AR) "تسجيلاتي الصوتية" else "My Recordings",
+                subtitle = if (settings.language == AppLanguage.AR) {
+                    if (recCount > 0) "$recCount تسجيل محفوظ" else "تشغيل وإدارة تسجيلات التسميع"
+                } else {
+                    if (recCount > 0) "$recCount saved" else "Play & manage recordings"
+                },
+                iconRes = R.drawable.ic_mic,
+                accentColor = Color(0xFFEC4899),
+                themeColors = themeColors,
+                modifier = Modifier.weight(1f),
+                onClick = { showRecordingsManager = true }
+            )
+            BentoActionTile(
+                title = if (settings.language == AppLanguage.AR) "مكتبة التنزيلات" else "Downloads Library",
+                subtitle = "Download/Qurani",
+                iconRes = R.drawable.ic_download,
+                accentColor = Color(0xFF14B8A6),
+                themeColors = themeColors,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    QuraniStorageHelper.ensureFolderStructure(context)
+                    showDownloadsLibrary = true
+                }
+            )
+        }
 
+        // Group 3: Wird & Review
+        Text(
+            text = if (settings.language == AppLanguage.AR) "الورد والمراجعة" else "Wird & Review",
+            color = themeColors.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = QuraniFonts.uiArabic(context)
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -399,14 +483,6 @@ fun PracticeScreen(
                 onClick = { showAzkar = true }
             )
         }
-
-        PracticeActionCard(
-            title = strings.reciteTogetherTitle,
-            subtitle = strings.reciteTogetherSubtitle,
-            iconRes = R.drawable.ic_profile,
-            themeColors = themeColors,
-            onClick = { showReciteTogether = true }
-        )
 
         // Khatmah Planner Card
         Surface(
@@ -483,6 +559,87 @@ fun PracticeScreen(
 
 
 
+        // Weak Areas / Spaced Repetition Card
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = themeColors.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, themeColors.border, RoundedCornerShape(22.dp))
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = strings.weakAreasTitle,
+                    color = themeColors.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                if (weakAreas.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(34.dp)) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            drawCircle(
+                                color = themeColors.accent.copy(alpha = 0.14f),
+                                radius = size.minDimension * 0.48f,
+                                center = Offset(cx, cy)
+                            )
+                            drawLine(
+                                color = themeColors.accent,
+                                start = Offset(cx - 7f, cy + 1f),
+                                end = Offset(cx - 2f, cy + 6f),
+                                strokeWidth = 2.8f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = themeColors.accent,
+                                start = Offset(cx - 2f, cy + 6f),
+                                end = Offset(cx + 8f, cy - 5f),
+                                strokeWidth = 2.8f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        Text(
+                            text = strings.weakAreasEmpty,
+                            color = themeColors.textSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                } else {
+                    weakAreas.take(5).forEach { w ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(themeColors.surfaceElevated)
+                                .clickable { onOpenPage(w.pageNumber) }
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${strings.surahLabel} ${w.surahNumber} • ${w.ayahNumber} (${strings.pageLabel} ${w.pageNumber})",
+                                color = themeColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            TextButton(onClick = { onMarkWeakMastered(w.ayahKey) }) {
+                                Text(strings.deleteBtn, color = Color(0xFF4ADE80), fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Bookmarks & Personal Notes Card
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -500,12 +657,50 @@ fun PracticeScreen(
                     fontFamily = QuraniFonts.uiArabic(context)
                 )
                 if (bookmarks.isEmpty() && ayahNotes.isEmpty()) {
-                    Text(
-                        text = strings.bookmarksEmpty,
-                        color = themeColors.textSecondary,
-                        fontSize = 13.sp,
-                        fontFamily = QuraniFonts.uiArabic(context)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(34.dp)) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            drawCircle(
+                                color = themeColors.accent.copy(alpha = 0.14f),
+                                radius = size.minDimension * 0.48f,
+                                center = Offset(cx, cy)
+                            )
+                            drawRoundRect(
+                                color = themeColors.accent,
+                                topLeft = Offset(cx - 6f, cy - 9f),
+                                size = androidx.compose.ui.geometry.Size(12f, 17f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.5f, 2.5f),
+                                style = Stroke(width = 2.4f)
+                            )
+                            drawLine(
+                                color = themeColors.accent,
+                                start = Offset(cx - 5f, cy + 8f),
+                                end = Offset(cx, cy + 3.5f),
+                                strokeWidth = 2.2f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = themeColors.accent,
+                                start = Offset(cx + 5f, cy + 8f),
+                                end = Offset(cx, cy + 3.5f),
+                                strokeWidth = 2.2f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        Text(
+                            text = strings.bookmarksEmpty,
+                            color = themeColors.textSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
                 } else {
                     bookmarks.take(4).forEach { b ->
                         val sName = surahs.firstOrNull { it.number == b.surahNumber }?.nameAr ?: "${strings.surahLabel} ${b.surahNumber}"
@@ -558,56 +753,6 @@ fun PracticeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 fontFamily = QuraniFonts.uiArabic(context)
                             )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Weak Areas / Spaced Repetition Card
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = themeColors.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, themeColors.border, RoundedCornerShape(22.dp))
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = strings.weakAreasTitle,
-                    color = themeColors.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = QuraniFonts.uiArabic(context)
-                )
-                if (weakAreas.isEmpty()) {
-                    Text(
-                        text = strings.weakAreasEmpty,
-                        color = themeColors.textSecondary,
-                        fontSize = 13.sp,
-                        fontFamily = QuraniFonts.uiArabic(context)
-                    )
-                } else {
-                    weakAreas.take(5).forEach { w ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(themeColors.surfaceElevated)
-                                .clickable { onOpenPage(w.pageNumber) }
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${strings.surahLabel} ${w.surahNumber} • ${w.ayahNumber} (${strings.pageLabel} ${w.pageNumber})",
-                                color = themeColors.textPrimary,
-                                fontSize = 13.sp,
-                                fontFamily = QuraniFonts.uiArabic(context)
-                            )
-                            TextButton(onClick = { onMarkWeakMastered(w.ayahKey) }) {
-                                Text(strings.deleteBtn, color = Color(0xFF4ADE80), fontSize = 12.sp)
-                            }
                         }
                     }
                 }
@@ -1130,6 +1275,22 @@ fun PracticeScreen(
         )
     }
 
+    if (showRecordingsManager) {
+        RecordingsManagerDialog(
+            isAr = settings.language == AppLanguage.AR,
+            themeColors = themeColors,
+            onClose = { showRecordingsManager = false }
+        )
+    }
+
+    if (showDownloadsLibrary) {
+        DownloadsLibraryDialog(
+            isAr = settings.language == AppLanguage.AR,
+            themeColors = themeColors,
+            onClose = { showDownloadsLibrary = false }
+        )
+    }
+
     if (showMutashabihat) {
         AlertDialog(
             onDismissRequest = { showMutashabihat = false },
@@ -1288,7 +1449,7 @@ private fun BentoActionTile(
         shape = RoundedCornerShape(20.dp),
         color = if (highlighted) accentColor.copy(alpha = 0.12f) else themeColors.surface,
         modifier = modifier
-            .height(126.dp)
+            .height(142.dp)
             .border(
                 width = if (highlighted) 1.4.dp else 1.dp,
                 color = if (highlighted) accentColor.copy(alpha = 0.5f) else themeColors.border,
@@ -1315,9 +1476,9 @@ private fun BentoActionTile(
                 Text(
                     text = title,
                     color = themeColors.textPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontFamily = QuraniFonts.uiArabic(context)
                 )
@@ -1603,10 +1764,21 @@ private fun AudioManagerDialog(
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = QuraniFonts.uiArabic(context)
                 )
+                val coroutineScope = rememberCoroutineScope()
+                var reciterRefreshTick by remember { mutableIntStateOf(0) }
+                val allReciters = remember(reciterRefreshTick) {
+                    OnlineReciterCatalog.getAllReciters(context)
+                }
+                var onlineQuery by remember { mutableStateOf("") }
+                var onlineSearching by remember { mutableStateOf(false) }
+                var onlineError by remember { mutableStateOf<String?>(null) }
+                var onlineResults by remember { mutableStateOf<List<ReciterInfo>>(emptyList()) }
+                val isArAudio = settings.language == AppLanguage.AR
+
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(AVAILABLE_RECITERS) { reciter ->
+                    items(allReciters, key = { it.id }) { reciter ->
                         val selected = settings.selectedReciterId == reciter.id
-                        val rName = if (settings.language == AppLanguage.AR) reciter.nameAr else reciter.nameEn
+                        val rName = if (isArAudio) reciter.nameAr else reciter.nameEn
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (selected) themeColors.accent else themeColors.surfaceElevated,
@@ -1614,14 +1786,144 @@ private fun AudioManagerDialog(
                                 onUpdateSettings { it.copy(selectedReciterId = reciter.id) }
                             }
                         ) {
+                            val isCustomReciter = reciter.id.startsWith("mp3q_")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(
+                                    start = 12.dp,
+                                    end = if (isCustomReciter) 6.dp else 12.dp,
+                                    top = 7.dp,
+                                    bottom = 7.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = rName,
+                                    color = if (selected) Color.White else themeColors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                                if (isCustomReciter) {
+                                    Text(
+                                        text = "×",
+                                        color = if (selected) Color.White else Color(0xFFE05263),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable {
+                                                OnlineReciterCatalog.removeAdoptedReciter(context, reciter.id)
+                                                if (selected) {
+                                                    onUpdateSettings { it.copy(selectedReciterId = AVAILABLE_RECITERS.first().id) }
+                                                }
+                                                reciterRefreshTick += 1
+                                            }
+                                            .padding(horizontal = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Online reciter search via mp3quran.net (200+ reciters)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = onlineQuery,
+                        onValueChange = { onlineQuery = it },
+                        placeholder = {
                             Text(
-                                text = rName,
-                                color = if (selected) Color.White else themeColors.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                fontFamily = QuraniFonts.uiArabic(context),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                text = if (isArAudio) "ابحث عن قارئ آخر عبر الإنترنت..." else "Search online reciters...",
+                                fontSize = 11.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
                             )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        enabled = !onlineSearching,
+                        onClick = {
+                            onlineSearching = true
+                            onlineError = null
+                            coroutineScope.launch {
+                                val res = OnlineReciterCatalog.searchReciters(context, onlineQuery)
+                                onlineSearching = false
+                                res.onSuccess { list ->
+                                    onlineResults = list
+                                    if (list.isEmpty()) {
+                                        onlineError = if (isArAudio) "لا توجد نتائج مطابقة" else "No matching reciters"
+                                    }
+                                }.onFailure { err ->
+                                    onlineError = err.message ?: (if (isArAudio) "تعذر البحث" else "Search failed")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (onlineSearching) "..." else (if (isArAudio) "بحث" else "Search"),
+                            fontSize = 12.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                }
+                if (!onlineError.isNullOrBlank()) {
+                    Text(
+                        text = onlineError!!,
+                        color = Color(0xFFE05263),
+                        fontSize = 11.sp,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                }
+                if (onlineResults.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 120.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(onlineResults, key = { it.id }) { rec ->
+                            val alreadyAdopted = allReciters.any { it.id == rec.id }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(themeColors.surfaceElevated, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = rec.nameAr,
+                                    color = themeColors.textPrimary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        OnlineReciterCatalog.adoptReciter(context, rec)
+                                        reciterRefreshTick += 1
+                                        onUpdateSettings { it.copy(selectedReciterId = rec.id) }
+                                        onlineResults = emptyList()
+                                        onlineQuery = ""
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (alreadyAdopted) (if (isArAudio) "اختيار" else "Select") else (if (isArAudio) "اعتماد" else "Add"),
+                                        fontSize = 11.sp,
+                                        color = themeColors.accent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1842,4 +2144,512 @@ private fun AudioManagerDialog(
             }
         }
     )
+}
+
+
+@Composable
+private fun RecordingsManagerDialog(
+    isAr: Boolean,
+    themeColors: ThemeColors,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val recorder = remember { RecitationRecorder(context) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val recordings = remember(refreshTick) { recorder.listRecordings() }
+    var playingFileName by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+            player = null
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+            player = null
+            onClose()
+        },
+        containerColor = themeColors.surface,
+        title = {
+            Text(
+                text = if (isAr) "تسجيلاتي الصوتية" else "My Voice Recordings",
+                color = themeColors.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = QuraniFonts.uiArabic(context)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = themeColors.surfaceElevated,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isAr) {
+                            "يتم حفظ نسخة تلقائياً في:\nDownload/Qurani/Audio"
+                        } else {
+                            "Copies are auto-saved in:\nDownload/Qurani/Audio"
+                        },
+                        color = themeColors.accent,
+                        fontSize = 11.sp,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                if (recordings.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Canvas(modifier = Modifier.size(64.dp)) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            drawCircle(
+                                color = themeColors.accent.copy(alpha = 0.14f),
+                                radius = size.minDimension * 0.46f,
+                                center = Offset(cx, cy)
+                            )
+                            // Minimalist microphone capsule
+                            drawRoundRect(
+                                color = themeColors.accent,
+                                topLeft = Offset(cx - 8f, cy - 18f),
+                                size = androidx.compose.ui.geometry.Size(16f, 26f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f, 8f)
+                            )
+                            // Stand arc
+                            drawArc(
+                                color = themeColors.accent.copy(alpha = 0.75f),
+                                startAngle = 0f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = Offset(cx - 14f, cy - 6f),
+                                size = androidx.compose.ui.geometry.Size(28f, 20f),
+                                style = Stroke(width = 3f, cap = StrokeCap.Round)
+                            )
+                            // Base line
+                            drawLine(
+                                color = themeColors.accent.copy(alpha = 0.75f),
+                                start = Offset(cx, cy + 14f),
+                                end = Offset(cx, cy + 21f),
+                                strokeWidth = 3f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = themeColors.accent.copy(alpha = 0.75f),
+                                start = Offset(cx - 8f, cy + 21f),
+                                end = Offset(cx + 8f, cy + 21f),
+                                strokeWidth = 3f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        Text(
+                            text = if (isAr) {
+                                "لا توجد تسجيلات بعد. فعّل خيار «تسجيل الصوت أثناء التسميع» من الإعدادات ثم ابدأ جلسة تسميع."
+                            } else {
+                                "No recordings yet. Enable recitation audio recording in Settings and start a session."
+                            },
+                            color = themeColors.textSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(recordings, key = { it.fileName }) { meta ->
+                            val isPlaying = playingFileName == meta.fileName
+                            val dateStr = remember(meta.createdAtMs) {
+                                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(meta.createdAtMs))
+                            }
+                            val sec = (meta.durationMs / 1000L).coerceAtLeast(0L)
+                            val durStr = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = themeColors.surfaceElevated,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = meta.title,
+                                                color = themeColors.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = QuraniFonts.uiArabic(context)
+                                            )
+                                            Text(
+                                                text = "$dateStr • $durStr • ${meta.mistakes.size} ${if (isAr) "أخطاء" else "mistakes"}",
+                                                color = themeColors.textSecondary,
+                                                fontSize = 11.sp,
+                                                fontFamily = QuraniFonts.uiArabic(context)
+                                            )
+                                            if (meta.mistakes.isNotEmpty()) {
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.padding(top = 4.dp)
+                                                ) {
+                                                    items(meta.mistakes) { stamp ->
+                                                        val sSec = (stamp.offsetMs / 1000L).coerceAtLeast(0L)
+                                                        val sTime = String.format(Locale.US, "%02d:%02d", sSec / 60, sSec % 60)
+                                                        Surface(
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = Color(0xFFE05263).copy(alpha = 0.14f),
+                                                            modifier = Modifier.clickable {
+                                                                val f = recorder.getRecordingFile(meta.fileName)
+                                                                if (f.exists()) {
+                                                                    runCatching {
+                                                                        if (playingFileName != meta.fileName || player == null) {
+                                                                            runCatching { player?.stop() }
+                                                                            runCatching { player?.release() }
+                                                                            player = MediaPlayer().apply {
+                                                                                setDataSource(f.absolutePath)
+                                                                                setOnCompletionListener { playingFileName = null }
+                                                                                prepare()
+                                                                                start()
+                                                                            }
+                                                                            playingFileName = meta.fileName
+                                                                        }
+                                                                        player?.seekTo(stamp.offsetMs.toInt().coerceAtLeast(0))
+                                                                    }
+                                                                }
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = "${stamp.surahNumber}:${stamp.ayahNumber} • $sTime",
+                                                                color = Color(0xFFE05263),
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                recorder.toggleStar(meta.fileName)
+                                                refreshTick += 1
+                                            }
+                                        ) {
+                                            Text(
+                                                text = if (meta.starred) "★" else "☆",
+                                                fontSize = 18.sp,
+                                                color = if (meta.starred) Color(0xFFF59E0B) else themeColors.textSecondary
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (isPlaying) {
+                                                    runCatching { player?.stop() }
+                                                    runCatching { player?.release() }
+                                                    player = null
+                                                    playingFileName = null
+                                                } else {
+                                                    runCatching { player?.stop() }
+                                                    runCatching { player?.release() }
+                                                    val f = recorder.getRecordingFile(meta.fileName)
+                                                    if (f.exists()) {
+                                                        player = MediaPlayer().apply {
+                                                            setDataSource(f.absolutePath)
+                                                            setOnCompletionListener {
+                                                                playingFileName = null
+                                                            }
+                                                            prepare()
+                                                            start()
+                                                        }
+                                                        playingFileName = meta.fileName
+                                                    }
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = if (isPlaying) (if (isAr) "إيقاف" else "Stop") else (if (isAr) "تشغيل" else "Play"),
+                                                fontSize = 12.sp,
+                                                fontFamily = QuraniFonts.uiArabic(context)
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                val f = recorder.getRecordingFile(meta.fileName)
+                                                if (f.exists()) {
+                                                    runCatching {
+                                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                                            type = "audio/mp4"
+                                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                        }
+                                                        context.startActivity(Intent.createChooser(share, meta.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text(if (isAr) "مشاركة" else "Share", fontSize = 11.sp, color = themeColors.accent)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                if (isPlaying) {
+                                                    runCatching { player?.stop() }
+                                                    runCatching { player?.release() }
+                                                    player = null
+                                                    playingFileName = null
+                                                }
+                                                recorder.deleteRecording(meta.fileName)
+                                                refreshTick += 1
+                                            }
+                                        ) {
+                                            Text(if (isAr) "حذف" else "Delete", fontSize = 11.sp, color = Color(0xFFE05263))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) {
+                Text(if (isAr) "إغلاق" else "Close", fontFamily = QuraniFonts.uiArabic(context))
+            }
+        }
+    )
+}
+
+@Composable
+private fun DownloadsLibraryDialog(
+    isAr: Boolean,
+    themeColors: ThemeColors,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val audioCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_AUDIO) }
+    val imagesCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_IMAGES) }
+    val reportsCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_REPORTS) }
+    val videosCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_VIDEOS) }
+
+    val folders = listOf(
+        Triple("Download/Qurani/Audio", if (isAr) "تسجيلات التسميع الصوتية (.m4a)" else "Recitation Audio (.m4a)", audioCount),
+        Triple("Download/Qurani/Images", if (isAr) "صور الآيات المستخرجة والبطاقات (.png)" else "Extracted Ayah Images (.png)", imagesCount),
+        Triple("Download/Qurani/Reports", if (isAr) "تقارير جلسات التسميع (.png)" else "Session Report Cards (.png)", reportsCount),
+        Triple("Download/Qurani/Videos", if (isAr) "مجلد الفيديو (جاهز للإصدارات القادمة)" else "Videos Folder (Ready)", videosCount)
+    )
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = themeColors.surface,
+        title = {
+            Text(
+                text = if (isAr) "مكتبة التنزيلات المنظمة" else "Organized Downloads Library",
+                color = themeColors.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = QuraniFonts.uiArabic(context)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isAr) {
+                        "كل ملف تستخرجه أو تسجله يُحفظ باسم فريد (السورة والآية والوقت) داخل مجلد التنزيلات حتى لا تتعارض الملفات:"
+                    } else {
+                        "Every exported image, report, or recording gets a unique name (surah, ayah & timestamp) inside Downloads:"
+                    },
+                    color = themeColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                folders.forEach { (path, desc, count) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = themeColors.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = path,
+                                    color = themeColors.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                                Text(
+                                    text = desc,
+                                    color = themeColors.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                            Text(
+                                text = "$count",
+                                color = themeColors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) {
+                Text(if (isAr) "حسناً" else "OK", fontFamily = QuraniFonts.uiArabic(context))
+            }
+        }
+    )
+}
+
+
+@Composable
+private fun PracticeHeroArtwork(
+    themeColors: ThemeColors,
+    isAr: Boolean
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = themeColors.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, themeColors.accent.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            themeColors.accent.copy(alpha = if (themeColors.isDark) 0.16f else 0.10f),
+                            themeColors.surface
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Canvas(modifier = Modifier.size(width = 74.dp, height = 50.dp)) {
+                val w = size.width
+                val h = size.height
+                val mid = w / 2f
+                val accent = themeColors.accent
+                val gold = if (themeColors.isDark) Color(0xFFF5C96B) else Color(0xFFC59B27)
+                // Waveform bars rising gently above the open Quran
+                val heights = listOf(0.18f, 0.34f, 0.26f, 0.42f, 0.24f, 0.34f, 0.18f)
+                val barSpacing = w * 0.08f
+                val startX = mid - (heights.size - 1) * barSpacing / 2f
+                heights.forEachIndexed { i, hf ->
+                    val bx = startX + i * barSpacing
+                    val bh = h * hf
+                    drawLine(
+                        color = if (i == 3) accent else gold.copy(alpha = 0.8f),
+                        start = Offset(bx, h * 0.48f - bh),
+                        end = Offset(bx, h * 0.48f),
+                        strokeWidth = 3.2f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                // Left page of open Quran
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.18f),
+                    topLeft = Offset(w * 0.10f, h * 0.50f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.38f, h * 0.40f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                )
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.65f),
+                    topLeft = Offset(w * 0.10f, h * 0.50f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.38f, h * 0.40f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                    style = Stroke(width = 2.2f)
+                )
+                // Right page of open Quran
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.18f),
+                    topLeft = Offset(w * 0.52f, h * 0.50f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.38f, h * 0.40f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                )
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.65f),
+                    topLeft = Offset(w * 0.52f, h * 0.50f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.38f, h * 0.40f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
+                    style = Stroke(width = 2.2f)
+                )
+                // Subtle script lines on both pages
+                listOf(0.62f, 0.72f, 0.81f).forEach { yf ->
+                    drawLine(
+                        color = themeColors.textSecondary.copy(alpha = 0.38f),
+                        start = Offset(w * 0.16f, h * yf),
+                        end = Offset(w * 0.42f, h * yf),
+                        strokeWidth = 1.8f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = themeColors.textSecondary.copy(alpha = 0.38f),
+                        start = Offset(w * 0.58f, h * yf),
+                        end = Offset(w * 0.84f, h * yf),
+                        strokeWidth = 1.8f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (isAr) "مساحة التدريب والتسميع" else "Training & Recitation Space",
+                    color = themeColors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = if (isAr) "رتّل واحفظ وراجع بواجهة هادئة تتكيف مع لون مصحفك" else "Recite, memorize, and review in a calm theme-adaptive space",
+                    color = themeColors.textSecondary,
+                    fontSize = 11.5.sp,
+                    fontFamily = QuraniFonts.uiArabic(context),
+                    maxLines = 2
+                )
+            }
+        }
+    }
 }

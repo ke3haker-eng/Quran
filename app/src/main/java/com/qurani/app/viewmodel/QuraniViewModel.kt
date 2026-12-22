@@ -3,6 +3,11 @@ package com.qurani.app.viewmodel
 import com.qurani.app.data.local.ArabicNormalizer
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.qurani.app.data.local.AyahNoteEntity
@@ -38,6 +43,7 @@ import com.qurani.app.data.model.TextTone
 import com.qurani.app.voice.DailyReminderWorker
 import com.qurani.app.voice.AVAILABLE_RECITERS
 import com.qurani.app.voice.OfflineAudioPlayer
+import com.qurani.app.voice.OnlineReciterCatalog
 import com.qurani.app.voice.ReciterInfo
 import com.qurani.app.voice.SherpaRecitationEngine
 import com.qurani.app.voice.SurahAudioDownloader
@@ -161,6 +167,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingMistakeHits: Int = 0
     private var pendingMistakeTimeMs: Long = 0L
     private var pendingMistakeFirstTimeMs: Long = 0L
+    private var lastAlertedMistakeWordIdx: Int = -1
+    private var lastAlertedMistakeTimeMs: Long = 0L
     private var mistakeAutoHideJob: Job? = null
 
     private val _searchResults = MutableStateFlow<List<Ayah>>(emptyList())
@@ -312,6 +320,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         pendingMistakeIndex = -1
                         pendingMistakeHits = 0
                         pendingMistakeFirstTimeMs = 0L
+                        lastAlertedMistakeWordIdx = -1
                     }
                 }
                 if (effectiveStrictHifz && result.matchedIndex > maxReachedHifzIndex) {
@@ -349,7 +358,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val mistakeHeldMs = nowMs - pendingMistakeFirstTimeMs
 
-                    if (!effectiveStrictHifz && ((effectiveAccurateHifz && pendingMistakeHits >= 2 && mistakeHeldMs >= 650L) || (cfg.autoSkipMinorMistakes && pendingMistakeHits >= 4 && mistakeHeldMs >= 1100L))) {
+                    // Show mistake alert & haptic BEFORE auto-skipping in ACCURATE_COUNT so the user never misses feedback
+                    if (!effectiveStrictHifz && ((effectiveAccurateHifz && pendingMistakeHits >= 4 && mistakeHeldMs >= 1400L) || (cfg.autoSkipMinorMistakes && pendingMistakeHits >= 5 && mistakeHeldMs >= 1700L))) {
                         val skipIdx = result.mistakeAlert.wordGlobalIndex.coerceIn(0, tokens.lastIndex)
                         val skipTok = tokens[skipIdx]
                         _activeWordGlobalIndex.value = skipIdx
@@ -369,7 +379,16 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                         if (cfg.followRecitation && skipTok.pageNumber != _currentPageNumber.value) {
                             _currentPageNumber.value = skipTok.pageNumber
                         }
-                    } else if (cfg.errorAlertEnabled && pendingMistakeHits >= 3 && mistakeHeldMs >= 900L) {
+                    } else if (cfg.errorAlertEnabled && pendingMistakeHits >= 2 && mistakeHeldMs >= 600L) {
+                        val sameWordCooldown = lastAlertedMistakeWordIdx == result.mistakeAlert.wordGlobalIndex &&
+                            (nowMs - lastAlertedMistakeTimeMs) < 2200L
+                        if (!sameWordCooldown) {
+                            lastAlertedMistakeWordIdx = result.mistakeAlert.wordGlobalIndex
+                            lastAlertedMistakeTimeMs = nowMs
+                            if (cfg.errorHapticEnabled) {
+                                triggerErrorHaptic()
+                            }
+                        }
                         _mistakeAlert.value = result.mistakeAlert.copy(isHifzMasked = effectiveStrictHifz)
                         mistakeAutoHideJob?.cancel()
                         mistakeAutoHideJob = viewModelScope.launch {
@@ -990,7 +1009,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
     fun switchAudioReciter(reciterId: String) {
         val surah = playingSurah.value ?: return
         val surahName = _surahs.value.firstOrNull { it.number == surah }?.nameAr ?: "سورة $surah"
-        val recName = AVAILABLE_RECITERS.firstOrNull { it.id == reciterId }?.nameAr ?: ""
+        val recName = OnlineReciterCatalog.findById(getApplication(), reciterId)?.nameAr ?: ""
         updateSettings { it.copy(selectedReciterId = reciterId) }
         audioPlayer.switchReciter(reciterId, surahName, recName)
     }
@@ -1047,7 +1066,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 engineType = resolvedPack.engineType,
                 noiseSuppressionEnabled = settings.value.noiseSuppressionEnabled,
                 fastResponseMode = settings.value.fastResponseMode,
-                recitationPace = settings.value.recitationPace
+                recitationPace = settings.value.recitationPace,
+                autoCalibrateMicSensitivity = settings.value.autoCalibrateMicSensitivity
             )
         }
     }
@@ -1151,5 +1171,26 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
         speechEngine.release()
         audioPlayer.release()
+    }
+
+    private fun triggerErrorHaptic() {
+        runCatching {
+            val appCtx = getApplication<Application>()
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vmgr = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vmgr?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(45L)
+                }
+            }
+        }
     }
 }

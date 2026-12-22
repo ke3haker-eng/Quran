@@ -2,6 +2,7 @@ package com.qurani.app.data.local
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -43,7 +44,13 @@ object AyahShareHelper {
         fontStyle: MushafFontStyle,
         isDark: Boolean,
         cardTheme: AyahCardTheme = if (isDark) AyahCardTheme.DARK else AyahCardTheme.SEPIA,
-        customFooter: String = ""
+        customFooter: String = "",
+        showTranslation: Boolean = false,
+        showTafsir: Boolean = false,
+        tafsirText: String = "",
+        showBorder: Boolean = true,
+        showHeader: Boolean = true,
+        showFooter: Boolean = true
     ) {
         if (ayahs.isEmpty()) return
         val sorted = ayahs.sortedBy { it.numberInSurah }
@@ -132,7 +139,7 @@ object AyahShareHelper {
             color = secondaryColor
             textSize = if (isSingle) 30f else 24f
         }
-        val translationLayout = if (isSingle && first.translationEn.isNotBlank()) {
+        val translationLayout = if (showTranslation && isSingle && first.translationEn.isNotBlank()) {
             StaticLayout.Builder.obtain(
                 first.translationEn, 0, first.translationEn.length, translationPaint, contentWidth - 56
             )
@@ -141,11 +148,28 @@ object AyahShareHelper {
                 .build()
         } else null
 
-        val headerAreaH = 152f
-        val footerAreaH = 130f
+        val tafsirPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondaryColor
+            textSize = 26f
+            typeface = mushafTf
+        }
+        val cleanTafsir = tafsirText.trim()
+        val tafsirLayout = if (showTafsir && cleanTafsir.isNotBlank()) {
+            StaticLayout.Builder.obtain(
+                cleanTafsir, 0, cleanTafsir.length, tafsirPaint, contentWidth - 56
+            )
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(10f, 1.32f)
+                .build()
+        } else null
+
+        val headerAreaH = if (showHeader) 152f else 64f
+        val footerAreaH = if (showFooter) 130f else 64f
         val transGap = if (translationLayout != null) 42f else 0f
         val transH = translationLayout?.height?.toFloat() ?: 0f
-        val blockH = ayahLayout.height.toFloat() + transGap + transH
+        val tafsirGap = if (tafsirLayout != null) 38f else 0f
+        val tafsirH = tafsirLayout?.height?.toFloat() ?: 0f
+        val blockH = ayahLayout.height.toFloat() + transGap + transH + tafsirGap + tafsirH
 
         val totalHeight = (headerAreaH + blockH + footerAreaH + padding * 2).toInt().coerceIn(820, 2400)
 
@@ -162,7 +186,7 @@ object AyahShareHelper {
             style = Paint.Style.STROKE
             strokeWidth = 3f
         }
-        canvas.drawRoundRect(cardRect, 40f, 40f, borderPaint)
+        if (showBorder) canvas.drawRoundRect(cardRect, 40f, 40f, borderPaint)
 
         val headerTitle = if (isSingle) {
             "$surahNameAr  •  آية $firstNumAr"
@@ -175,7 +199,7 @@ object AyahShareHelper {
             textAlign = Paint.Align.CENTER
             typeface = mushafTf
         }
-        canvas.drawText(headerTitle, width / 2f, 136f, headerPaint)
+        if (showHeader) canvas.drawText(headerTitle, width / 2f, 136f, headerPaint)
 
         val availTop = 44f + headerAreaH
         val availBot = totalHeight - 44f - footerAreaH
@@ -186,32 +210,54 @@ object AyahShareHelper {
         ayahLayout.draw(canvas)
         canvas.restore()
 
+        var nextY = startY + ayahLayout.height
         if (translationLayout != null) {
+            nextY += transGap
             canvas.save()
-            canvas.translate((padding + 28).toFloat(), startY + ayahLayout.height + transGap)
+            canvas.translate((padding + 28).toFloat(), nextY)
             translationLayout.draw(canvas)
+            canvas.restore()
+            nextY += transH
+        }
+        if (tafsirLayout != null) {
+            nextY += tafsirGap
+            canvas.save()
+            canvas.translate((padding + 28).toFloat(), nextY)
+            tafsirLayout.draw(canvas)
             canvas.restore()
         }
 
-        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = secondaryColor
-            textSize = 26f
-            textAlign = Paint.Align.CENTER
+        if (showFooter) {
+            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = secondaryColor
+                textSize = 26f
+                textAlign = Paint.Align.CENTER
+            }
+            val footerText = customFooter.trim().ifBlank { "تطبيق قرآني — Qurani" }
+            canvas.drawText(footerText, width / 2f, (totalHeight - 86).toFloat(), footerPaint)
         }
-        val footerText = customFooter.trim().ifBlank { "تطبيق قرآني — Qurani" }
-        canvas.drawText(footerText, width / 2f, (totalHeight - 86).toFloat(), footerPaint)
 
         val outDir = File(context.cacheDir, "shared_ayahs").apply { mkdirs() }
-        val fileName = if (isSingle) {
-            "ayah_${first.surahNumber}_${first.numberInSurah}.png"
-        } else {
-            "ayah_${first.surahNumber}_${first.numberInSurah}_${last.numberInSurah}.png"
-        }
+        val fileName = QuraniStorageHelper.uniqueAyahImageName(
+            surahNumber = first.surahNumber,
+            startAyah = first.numberInSurah,
+            endAyah = last.numberInSurah
+        )
         val outFile = File(outDir, fileName)
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
         bitmap.recycle()
+        val savedPublic = QuraniStorageHelper.copyFileToDownloads(
+            context = context,
+            sourceFile = outFile,
+            subDir = QuraniStorageHelper.SUBDIR_IMAGES,
+            displayName = fileName,
+            mimeType = "image/png"
+        )
+        if (savedPublic) {
+            Toast.makeText(context, "تم حفظ الصورة في Download/Qurani/Images", Toast.LENGTH_SHORT).show()
+        }
 
         val shareRef = if (isSingle) "[$surahNameAr: $firstNumAr]" else "[$surahNameAr: $firstNumAr-$lastNumAr]"
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)

@@ -131,7 +131,7 @@ class SurahAudioDownloader(private val context: Context) {
             _lastError.value = wifiRequiredMsg
             return
         }
-        val reciter = AVAILABLE_RECITERS.firstOrNull { it.id == reciterId } ?: AVAILABLE_RECITERS.first()
+        val reciter = OnlineReciterCatalog.findById(context, reciterId) ?: AVAILABLE_RECITERS.first()
         val urlStr = "${reciter.baseUrl}${String.format("%03d.mp3", surahNumber)}"
         val targetFile = getAudioFile(surahNumber, reciter.id)
         val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")

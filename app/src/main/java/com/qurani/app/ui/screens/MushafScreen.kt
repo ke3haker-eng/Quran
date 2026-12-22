@@ -98,6 +98,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -152,6 +153,7 @@ import com.qurani.app.R
 import com.qurani.app.data.local.ArabicNormalizer
 import com.qurani.app.data.local.AyahNoteEntity
 import com.qurani.app.data.local.AyahShareHelper
+import com.qurani.app.data.local.AyahVideoExportHelper
 import com.qurani.app.data.local.BookmarkEntity
 import com.qurani.app.data.local.QcfFontPackState
 import com.qurani.app.data.local.TajweedHighlighter
@@ -734,7 +736,61 @@ fun MushafScreen(
             }
         }
 
-        if (settings.showKhatmahTopProgressBar) {
+                if (settings.hifzHideMode && settings.showNextPageHintInHifz && currentPageNumber < pages.size) {
+            val nextPageHint = remember(currentPageNumber, pages) {
+                val np = pages.getOrNull(currentPageNumber) // 0-indexed next page
+                np?.ayahs?.firstOrNull()?.words?.take(3)?.joinToString(" ") { it.originalText }.orEmpty()
+            }
+            if (nextPageHint.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = themeColors.surface.copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 112.dp)
+                        .border(1.dp, themeColors.border, RoundedCornerShape(14.dp))
+                ) {
+                    Text(
+                        text = (if (settings.language == AppLanguage.AR) "الصفحة التالية: " else "Next page: ") + nextPageHint,
+                        color = themeColors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+        if (settings.showSajdahMarks) {
+            val pageSajdahAyah = remember(currentPageNumber, pages) {
+                val curPage = pages.getOrNull((currentPageNumber - 1).coerceAtLeast(0))
+                curPage?.ayahs?.firstOrNull { SajdahData.isSajdah(it.surahNumber, it.numberInSurah) }
+            }
+            if (pageSajdahAyah != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFD4AF37).copy(alpha = 0.20f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 56.dp, start = 14.dp)
+                        .border(1.dp, Color(0xFFD4AF37).copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                ) {
+                    Text(
+                        text = if (settings.language == AppLanguage.AR) {
+                            "۩ سجدة تلاوة • آية ${pageSajdahAyah.numberInSurah}"
+                        } else {
+                            "۩ Sajdah • Ayah ${pageSajdahAyah.numberInSurah}"
+                        },
+                        color = Color(0xFFB8860B),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+if (settings.showKhatmahTopProgressBar) {
             val pct = (currentPageNumber.coerceIn(1, 604) / 604f)
             Box(
                 modifier = Modifier
@@ -1723,6 +1779,33 @@ fun MushafScreen(
             val isBookmarked = bookmarks.any { it.ayahKey == ayahKey }
             val existingNote = ayahNotes.firstOrNull { it.ayahKey == ayahKey }?.noteText ?: ""
             var noteDraft by remember(ayahKey, existingNote) { mutableStateOf(existingNote) }
+            var ayahDialogTab by remember(ayahKey) { mutableIntStateOf(0) }
+            var playingWbwIdx by remember(ayahKey) { mutableIntStateOf(-1) }
+            var loadingWbwIdx by remember(ayahKey) { mutableIntStateOf(-1) }
+            val wbwScope = rememberCoroutineScope()
+            var wbwPlayer by remember(ayahKey) { mutableStateOf<android.media.MediaPlayer?>(null) }
+            DisposableEffect(ayahKey) {
+                onDispose {
+                    runCatching { wbwPlayer?.stop(); wbwPlayer?.release() }
+                    wbwPlayer = null
+                }
+            }
+            val sharedTafsirRange = remember(ayahKey, surah) {
+                val t = ayah.tafsirAr.trim()
+                if (t.isBlank() || surah == null) null
+                else {
+                    val sorted = surah.ayahs.sortedBy { it.numberInSurah }
+                    val idx = sorted.indexOfFirst { it.numberInSurah == ayah.numberInSurah }
+                    if (idx < 0) null
+                    else {
+                        var lo = idx
+                        var hi = idx
+                        while (lo > 0 && sorted[lo - 1].tafsirAr.trim() == t) lo--
+                        while (hi < sorted.lastIndex && sorted[hi + 1].tafsirAr.trim() == t) hi++
+                        if (lo < hi) sorted[lo].numberInSurah to sorted[hi].numberInSurah else null
+                    }
+                }
+            }
 
             AlertDialog(
                 onDismissRequest = { selectedAyahForTafsir = null },
@@ -1736,10 +1819,45 @@ fun MushafScreen(
                     )
                 },
                 text = {
+                    val isArDlg = settings.language == AppLanguage.AR
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(themeColors.surfaceElevated)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                0 to (if (isArDlg) "الآية والتفسير" else "Ayah & Tafsir"),
+                                1 to (if (isArDlg) "بطاقة ومشاركة" else "Card & Share")
+                            ).forEach { (tabIdx, tabLabel) ->
+                                val selectedTab = ayahDialogTab == tabIdx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (selectedTab) themeColors.accent else Color.Transparent)
+                                        .clickable { ayahDialogTab = tabIdx }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tabLabel,
+                                        color = if (selectedTab) Color.White else themeColors.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selectedTab) FontWeight.Bold else FontWeight.Medium,
+                                        fontFamily = QuraniFonts.uiArabic(context),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        if (ayahDialogTab == 0) {
                         val previewStripZero = settings.fontStyle == MushafFontStyle.UTHMANIC_HAFS ||
                             settings.fontStyle == MushafFontStyle.KFGQPC_HAFS_V30 ||
                             settings.fontStyle == MushafFontStyle.MADANI_15_QPC
@@ -1775,6 +1893,130 @@ fun MushafScreen(
                                 fontFeatureSettings = if (settings.tashkeelFeatureFix) "kern, liga, mark, mkmk" else null
                             )
                         )
+                        if (ayah.words.isNotEmpty()) {
+                            Text(
+                                text = if (isArDlg) "اضغط على أي كلمة لسماع نطقها" else "Tap a word to hear pronunciation",
+                                color = themeColors.textSecondary,
+                                fontSize = 10.5.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ayah.words.forEachIndexed { wIdx, wTok ->
+                                    val isPlayingW = playingWbwIdx == wIdx
+                                    val isLoadingW = loadingWbwIdx == wIdx
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isPlayingW) themeColors.accent else themeColors.surfaceElevated,
+                                        modifier = Modifier
+                                            .border(
+                                                1.dp,
+                                                if (isPlayingW) themeColors.accent else themeColors.border,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                if (isLoadingW) return@clickable
+                                                if (isPlayingW) {
+                                                    runCatching { wbwPlayer?.stop(); wbwPlayer?.release() }
+                                                    wbwPlayer = null
+                                                    playingWbwIdx = -1
+                                                    return@clickable
+                                                }
+                                                loadingWbwIdx = wIdx
+                                                wbwScope.launch {
+                                                    val audioFile = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        runCatching {
+                                                            val dir = java.io.File(context.cacheDir, "wbw")
+                                                            if (!dir.exists()) dir.mkdirs()
+                                                            val fname = String.format(java.util.Locale.US, "%03d_%03d_%03d.mp3", ayah.surahNumber, ayah.numberInSurah, wIdx + 1)
+                                                            val f = java.io.File(dir, fname)
+                                                            if (!f.exists() || f.length() < 500L) {
+                                                                val url = java.net.URL("https://verses.quran.com/wbw/$fname")
+                                                                val conn = url.openConnection() as java.net.HttpURLConnection
+                                                                conn.connectTimeout = 8000
+                                                                conn.readTimeout = 8000
+                                                                if (conn.responseCode == 200) {
+                                                                    conn.inputStream.use { input ->
+                                                                        f.outputStream().use { out -> input.copyTo(out) }
+                                                                    }
+                                                                }
+                                                                conn.disconnect()
+                                                            }
+                                                            if (f.exists() && f.length() >= 500L) f else null
+                                                        }.getOrNull()
+                                                    }
+                                                    loadingWbwIdx = -1
+                                                    if (audioFile != null) {
+                                                        runCatching { wbwPlayer?.stop(); wbwPlayer?.release() }
+                                                        runCatching {
+                                                            val mp = android.media.MediaPlayer()
+                                                            mp.setDataSource(audioFile.absolutePath)
+                                                            mp.setOnCompletionListener {
+                                                                playingWbwIdx = -1
+                                                                runCatching { it.release() }
+                                                                if (wbwPlayer === it) wbwPlayer = null
+                                                            }
+                                                            mp.prepare()
+                                                            mp.start()
+                                                            wbwPlayer = mp
+                                                            playingWbwIdx = wIdx
+                                                        }.onFailure {
+                                                            playingWbwIdx = -1
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                if (isArDlg) "تعذر تشغيل نطق الكلمة" else "Could not play word audio",
+                                                                android.widget.Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    } else {
+                                                        android.widget.Toast.makeText(
+                                                            context,
+                                                            if (isArDlg) "تأكد من الاتصال بالإنترنت لتحميل نطق الكلمة" else "Connect to internet to load word audio",
+                                                            android.widget.Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                    ) {
+                                        Text(
+                                            text = if (isLoadingW) "..." else wTok.originalText,
+                                            color = if (isPlayingW) Color.White else themeColors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontFamily = QuraniFonts.mushaf(context, settings.fontStyle),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (sharedTafsirRange != null) {
+                            val rLo = ArabicNormalizer.toArabicIndicDigits(sharedTafsirRange.first)
+                            val rHi = ArabicNormalizer.toArabicIndicDigits(sharedTafsirRange.second)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFD4AF37).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = if (isArDlg) "تفسير مشترك مع الآيات المجاورة ($rLo–$rHi)" else "Shared tafsir with nearby ayahs (${sharedTafsirRange.first}-${sharedTafsirRange.second})",
+                                    color = if (themeColors.isDark) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = ayah.tafsirAr.ifBlank { ayah.translationEn.ifBlank { "التفسير الميسر متاح بعد التحديث التلقائي." } },
+                            color = themeColors.textSecondary,
+                            fontSize = 14.sp,
+                            lineHeight = 23.sp,
+                            fontFamily = QuraniFonts.uiArabic(context)
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1791,176 +2033,16 @@ fun MushafScreen(
                                 )
                             }
                             TextButton(
-                                onClick = {
-                                    AyahShareHelper.shareAyahCard(
-                                        context = context,
-                                        ayah = ayah,
-                                        surahNameAr = surah?.nameAr ?: "",
-                                        fontStyle = settings.fontStyle,
-                                        isDark = themeColors.isDark
-                                    )
-                                },
+                                onClick = { ayahDialogTab = 1 },
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
-                                    text = strings.shareAyahCard,
+                                    text = if (isArDlg) "بطاقة ومشاركة ◄" else "Card & Share ►",
                                     color = themeColors.accent,
                                     fontSize = 12.sp,
                                     fontFamily = QuraniFonts.uiArabic(context)
                                 )
                             }
-                        }
-                        run {
-                            val maxAyahInSurah = surah?.ayahs?.size ?: ayah.numberInSurah
-                            val isArCard = settings.language == AppLanguage.AR
-                            var rangeFromUi by remember(ayahKey) { mutableIntStateOf(ayah.numberInSurah) }
-                            var rangeToUi by remember(ayahKey) { mutableIntStateOf(ayah.numberInSurah) }
-                            var selectedCardTheme by remember(ayahKey) {
-                                mutableStateOf(if (themeColors.isDark) AyahCardTheme.DARK else AyahCardTheme.SEPIA)
-                            }
-                            var customCardFooter by remember(ayahKey) { mutableStateOf("") }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(themeColors.surfaceElevated)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = if (isArCard) "من:" else "From:",
-                                        fontSize = 11.5.sp,
-                                        color = themeColors.textSecondary,
-                                        fontFamily = QuraniFonts.uiArabic(context)
-                                    )
-                                    Text(
-                                        text = "−",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.accent,
-                                        modifier = Modifier.clickable {
-                                            if (rangeFromUi > 1) rangeFromUi--
-                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                    Text(
-                                        text = ArabicNormalizer.toArabicIndicDigits(rangeFromUi),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.textPrimary
-                                    )
-                                    Text(
-                                        text = "+",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.accent,
-                                        modifier = Modifier.clickable {
-                                            if (rangeFromUi < rangeToUi) rangeFromUi++
-                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = if (isArCard) "إلى:" else "To:",
-                                        fontSize = 11.5.sp,
-                                        color = themeColors.textSecondary,
-                                        fontFamily = QuraniFonts.uiArabic(context)
-                                    )
-                                    Text(
-                                        text = "−",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.accent,
-                                        modifier = Modifier.clickable {
-                                            if (rangeToUi > rangeFromUi) rangeToUi--
-                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                    Text(
-                                        text = ArabicNormalizer.toArabicIndicDigits(rangeToUi),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.textPrimary
-                                    )
-                                    Text(
-                                        text = "+",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = themeColors.accent,
-                                        modifier = Modifier.clickable {
-                                            if (rangeToUi < maxAyahInSurah) rangeToUi++
-                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (isArCard) "استخراج" else "Export",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    fontFamily = QuraniFonts.uiArabic(context),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(themeColors.accent)
-                                        .clickable {
-                                            val fromIdx = rangeFromUi.coerceIn(1, maxAyahInSurah)
-                                            val toIdx = rangeToUi.coerceIn(fromIdx, maxAyahInSurah)
-                                            val rangeList = surah?.ayahs
-                                                ?.filter { it.numberInSurah in fromIdx..toIdx }
-                                                ?.sortedBy { it.numberInSurah }
-                                                .orEmpty()
-                                            AyahShareHelper.shareAyahRangeCard(
-                                                context = context,
-                                                ayahs = if (rangeList.isNotEmpty()) rangeList else listOf(ayah),
-                                                surahNameAr = surah?.nameAr ?: "",
-                                                fontStyle = settings.fontStyle,
-                                                isDark = themeColors.isDark,
-                                                cardTheme = selectedCardTheme,
-                                                customFooter = customCardFooter
-                                            )
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    AyahCardTheme.SEPIA to (if (isArCard) "ورق عتيق" else "Sepia"),
-                                    AyahCardTheme.DARK to (if (isArCard) "داكن" else "Dark"),
-                                    AyahCardTheme.EMERALD to (if (isArCard) "زمردي" else "Emerald"),
-                                    AyahCardTheme.LIGHT to (if (isArCard) "أبيض" else "Light")
-                                ).forEach { (th, lbl) ->
-                                    val isSel = selectedCardTheme == th
-                                    Text(
-                                        text = lbl,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSel) Color.White else themeColors.textPrimary,
-                                        fontFamily = QuraniFonts.uiArabic(context),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSel) themeColors.accent else themeColors.surfaceElevated)
-                                            .clickable { selectedCardTheme = th }
-                                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = customCardFooter,
-                                onValueChange = { if (it.length <= 60) customCardFooter = it },
-                                singleLine = true,
-                                placeholder = {
-                                    Text(
-                                        text = if (isArCard) "سطر سفلي اختياري (دعاء أو اسمك)" else "Optional footer text",
-                                        fontSize = 11.5.sp,
-                                        fontFamily = QuraniFonts.uiArabic(context)
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
                         HorizontalDivider(color = themeColors.border)
                         val isAr = settings.language == AppLanguage.AR
@@ -2050,14 +2132,6 @@ fun MushafScreen(
                         }
                         HorizontalDivider(color = themeColors.border)
                         Text(
-                            text = ayah.tafsirAr.ifBlank { ayah.translationEn.ifBlank { "التفسير الميسر متاح بعد التحديث التلقائي." } },
-                            color = themeColors.textSecondary,
-                            fontSize = 14.sp,
-                            lineHeight = 23.sp,
-                            fontFamily = QuraniFonts.uiArabic(context)
-                        )
-                        HorizontalDivider(color = themeColors.border)
-                        Text(
                             text = strings.noteLabel,
                             color = themeColors.textPrimary,
                             fontSize = 13.sp,
@@ -2073,6 +2147,343 @@ fun MushafScreen(
                             maxLines = 3,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        } else {
+                        run {
+                            val maxAyahInSurah = surah?.ayahs?.size ?: ayah.numberInSurah
+                            val isArCard = settings.language == AppLanguage.AR
+                            var rangeFromUi by remember(ayahKey) { mutableIntStateOf(ayah.numberInSurah) }
+                            var rangeToUi by remember(ayahKey) { mutableIntStateOf(ayah.numberInSurah) }
+                            var selectedCardTheme by remember(ayahKey) {
+                                mutableStateOf(if (themeColors.isDark) AyahCardTheme.DARK else AyahCardTheme.SEPIA)
+                            }
+                            var customCardFooter by remember(ayahKey) { mutableStateOf("") }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(themeColors.surfaceElevated)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = if (isArCard) "من:" else "From:",
+                                        fontSize = 11.5.sp,
+                                        color = themeColors.textSecondary,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                    Text(
+                                        text = "−",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.accent,
+                                        modifier = Modifier.clickable {
+                                            if (rangeFromUi > 1) rangeFromUi--
+                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = ArabicNormalizer.toArabicIndicDigits(rangeFromUi),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.textPrimary
+                                    )
+                                    Text(
+                                        text = "+",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.accent,
+                                        modifier = Modifier.clickable {
+                                            if (rangeFromUi < rangeToUi) rangeFromUi++
+                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = if (isArCard) "إلى:" else "To:",
+                                        fontSize = 11.5.sp,
+                                        color = themeColors.textSecondary,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                    Text(
+                                        text = "−",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.accent,
+                                        modifier = Modifier.clickable {
+                                            if (rangeToUi > rangeFromUi) rangeToUi--
+                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = ArabicNormalizer.toArabicIndicDigits(rangeToUi),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.textPrimary
+                                    )
+                                    Text(
+                                        text = "+",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = themeColors.accent,
+                                        modifier = Modifier.clickable {
+                                            if (rangeToUi < maxAyahInSurah) rangeToUi++
+                                        }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            // Customization toggles for the exported card
+                            var cardShowTranslation by remember { mutableStateOf(false) }
+                            var cardShowTafsir by remember { mutableStateOf(false) }
+                            var cardShowBorder by remember { mutableStateOf(true) }
+                            var cardShowHeader by remember { mutableStateOf(true) }
+                            var cardShowPreview by remember { mutableStateOf(true) }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    Triple(cardShowHeader, if (isArCard) "المرجع" else "Header") { cardShowHeader = !cardShowHeader },
+                                    Triple(cardShowBorder, if (isArCard) "الإطار" else "Border") { cardShowBorder = !cardShowBorder },
+                                    Triple(cardShowTranslation, if (isArCard) "الترجمة" else "EN") { cardShowTranslation = !cardShowTranslation },
+                                    Triple(cardShowTafsir, if (isArCard) "التفسير" else "Tafsir") { cardShowTafsir = !cardShowTafsir },
+                                    Triple(cardShowPreview, if (isArCard) "معاينة" else "Preview") { cardShowPreview = !cardShowPreview }
+                                ).forEach { (active, label, onToggle) ->
+                                    Text(
+                                        text = (if (active) "✓ " else "") + label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (active) Color.White else themeColors.textSecondary,
+                                        fontFamily = QuraniFonts.uiArabic(context),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) themeColors.accent else themeColors.surfaceElevated)
+                                            .clickable { onToggle() }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            if (cardShowPreview) {
+                                val (pvBg, pvTxt, pvAcc, pvSub) = when (selectedCardTheme) {
+                                    AyahCardTheme.DARK -> listOf(Color(0xFF162126), Color(0xFFF8FAFC), Color(0xFFD4AF37), Color(0xFFA0AAB4))
+                                    AyahCardTheme.EMERALD -> listOf(Color(0xFF0D3B2C), Color(0xFFF8FAFC), Color(0xFFE0B85A), Color(0xFFB5DDD0))
+                                    AyahCardTheme.LIGHT -> listOf(Color(0xFFFFFFFF), Color(0xFF141518), Color(0xFF0E8A5F), Color(0xFF5B636E))
+                                    AyahCardTheme.SEPIA -> listOf(Color(0xFFFAF6EC), Color(0xFF141518), Color(0xFF9B7B3A), Color(0xFF6B707B))
+                                }
+                                val previewFrom = rangeFromUi.coerceIn(1, maxAyahInSurah)
+                                val previewTo = rangeToUi.coerceIn(previewFrom, maxAyahInSurah)
+                                val previewAyahs = surah?.ayahs
+                                    ?.filter { it.numberInSurah in previewFrom..previewTo }
+                                    ?.sortedBy { it.numberInSurah }
+                                    .orEmpty()
+                                    .ifEmpty { listOf(ayah) }
+                                val previewText = remember(previewAyahs, settings.fontStyle) {
+                                    val stripZ = settings.fontStyle == MushafFontStyle.UTHMANIC_HAFS ||
+                                        settings.fontStyle == MushafFontStyle.KFGQPC_HAFS_V30 ||
+                                        settings.fontStyle == MushafFontStyle.MADANI_15_QPC
+                                    if (previewAyahs.size == 1) {
+                                        UthmaniTextSanitizer.sanitizeAyahText(previewAyahs.first().textUthmani.trim(), fixMarks = true, stripRoundedZero = stripZ)
+                                    } else {
+                                        previewAyahs.joinToString(" ") { a ->
+                                            val n = ArabicNormalizer.toArabicIndicDigits(a.numberInSurah)
+                                            UthmaniTextSanitizer.sanitizeAyahText(a.textUthmani.trim(), fixMarks = true, stripRoundedZero = stripZ) + " ($n)"
+                                        }
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(pvBg)
+                                        .then(
+                                            if (cardShowBorder) Modifier.border(1.5.dp, pvAcc, RoundedCornerShape(14.dp))
+                                            else Modifier
+                                        )
+                                        .padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (cardShowHeader) {
+                                        val pFirst = ArabicNormalizer.toArabicIndicDigits(previewAyahs.first().numberInSurah)
+                                        val pLast = ArabicNormalizer.toArabicIndicDigits(previewAyahs.last().numberInSurah)
+                                        val hdr = if (previewAyahs.size == 1) "${surah?.nameAr ?: ""} • آية $pFirst" else "${surah?.nameAr ?: ""} • الآيات $pFirst-$pLast"
+                                        Text(
+                                            text = hdr,
+                                            color = pvAcc,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = QuraniFonts.mushaf(context, settings.fontStyle)
+                                        )
+                                    }
+                                    Text(
+                                        text = previewText,
+                                        color = pvTxt,
+                                        fontSize = 16.sp,
+                                        lineHeight = 28.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 5,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontFamily = QuraniFonts.mushaf(context, settings.fontStyle)
+                                    )
+                                    if (cardShowTranslation && previewAyahs.size == 1 && ayah.translationEn.isNotBlank()) {
+                                        Text(
+                                            text = ayah.translationEn,
+                                            color = pvSub,
+                                            fontSize = 10.sp,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (cardShowTafsir && ayah.tafsirAr.isNotBlank()) {
+                                        Text(
+                                            text = ayah.tafsirAr,
+                                            color = pvSub,
+                                            fontSize = 10.sp,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontFamily = QuraniFonts.uiArabic(context)
+                                        )
+                                    }
+                                    Text(
+                                        text = customCardFooter.trim().ifBlank { "تطبيق قرآني — Qurani" },
+                                        color = pvSub,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+
+                            // Dedicated full-width 2-button export row (no squishing!)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(themeColors.accent)
+                                        .clickable {
+                                            val fromIdx = rangeFromUi.coerceIn(1, maxAyahInSurah)
+                                            val toIdx = rangeToUi.coerceIn(fromIdx, maxAyahInSurah)
+                                            val rangeList = surah?.ayahs
+                                                ?.filter { it.numberInSurah in fromIdx..toIdx }
+                                                ?.sortedBy { it.numberInSurah }
+                                                .orEmpty()
+                                            AyahShareHelper.shareAyahRangeCard(
+                                                context = context,
+                                                ayahs = if (rangeList.isNotEmpty()) rangeList else listOf(ayah),
+                                                surahNameAr = surah?.nameAr ?: "",
+                                                fontStyle = settings.fontStyle,
+                                                isDark = themeColors.isDark,
+                                                cardTheme = selectedCardTheme,
+                                                customFooter = customCardFooter,
+                                                showTranslation = cardShowTranslation,
+                                                showTafsir = cardShowTafsir,
+                                                tafsirText = ayah.tafsirAr,
+                                                showBorder = cardShowBorder,
+                                                showHeader = cardShowHeader,
+                                                showFooter = true
+                                            )
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isArCard) "استخراج صورة" else "Export Image",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(themeColors.surfaceElevated)
+                                        .border(1.dp, Color(0xFFD4AF37).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            val fromIdx = rangeFromUi.coerceIn(1, maxAyahInSurah)
+                                            val toIdx = rangeToUi.coerceIn(fromIdx, maxAyahInSurah)
+                                            val rangeList = surah?.ayahs
+                                                ?.filter { it.numberInSurah in fromIdx..toIdx }
+                                                ?.sortedBy { it.numberInSurah }
+                                                .orEmpty()
+                                            AyahVideoExportHelper.exportAyahRangeVideo(
+                                                context = context,
+                                                surahNameAr = surah?.nameAr ?: "",
+                                                ayahs = if (rangeList.isNotEmpty()) rangeList else listOf(ayah),
+                                                fontStyle = settings.fontStyle,
+                                                cardTheme = selectedCardTheme,
+                                                customFooter = customCardFooter,
+                                                showTranslation = cardShowTranslation,
+                                                showTafsir = cardShowTafsir,
+                                                tafsirText = ayah.tafsirAr,
+                                                showBorder = cardShowBorder,
+                                                showHeader = cardShowHeader,
+                                                showFooter = true
+                                            )
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isArCard) "فيديو MP4" else "Export MP4",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB8860B),
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    AyahCardTheme.SEPIA to (if (isArCard) "ورق عتيق" else "Sepia"),
+                                    AyahCardTheme.DARK to (if (isArCard) "داكن" else "Dark"),
+                                    AyahCardTheme.EMERALD to (if (isArCard) "زمردي" else "Emerald"),
+                                    AyahCardTheme.LIGHT to (if (isArCard) "أبيض" else "Light")
+                                ).forEach { (th, lbl) ->
+                                    val isSel = selectedCardTheme == th
+                                    Text(
+                                        text = lbl,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) Color.White else themeColors.textPrimary,
+                                        fontFamily = QuraniFonts.uiArabic(context),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSel) themeColors.accent else themeColors.surfaceElevated)
+                                            .clickable { selectedCardTheme = th }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customCardFooter,
+                                onValueChange = { if (it.length <= 60) customCardFooter = it },
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        text = if (isArCard) "سطر سفلي اختياري (دعاء أو اسمك)" else "Optional footer text",
+                                        fontSize = 11.5.sp,
+                                        fontFamily = QuraniFonts.uiArabic(context)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        }
                     }
                 },
                 confirmButton = {
@@ -3066,6 +3477,55 @@ private fun ContinuousMushafAyahBlock(
                                 style = Stroke(width = 1.dp.toPx())
                             )
                         }
+                        ReadingCursorStyle.LIQUID_GLASS -> {
+                            // Modeled after LiquidGlassBars: full pill radius, bevel rim (0.27), top specular sheen (0.45), crisp non-obscuring tint
+                            val pillR = CornerRadius(h / 2f, h / 2f)
+                            drawRoundRect(
+                                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f * animBoxAlpha),
+                                        themeColors.accent.copy(alpha = 0.14f * animBoxAlpha),
+                                        Color.Black.copy(alpha = 0.08f * animBoxAlpha)
+                                    ),
+                                    startY = animTop,
+                                    endY = animTop + h
+                                ),
+                                topLeft = tl,
+                                size = sz,
+                                cornerRadius = pillR
+                            )
+                            // Specular top curved gloss highlight (0.45)
+                            drawLine(
+                                brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.45f * animBoxAlpha),
+                                        Color.Transparent
+                                    ),
+                                    startX = animLeft,
+                                    endX = animRight
+                                ),
+                                start = Offset(animLeft + h * 0.35f, animTop + 1.4.dp.toPx()),
+                                end = Offset(animRight - h * 0.35f, animTop + 1.4.dp.toPx()),
+                                strokeWidth = 1.4.dp.toPx()
+                            )
+                            // Crisp bevel glass edge highlight (0.27)
+                            drawRoundRect(
+                                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.45f * animBoxAlpha),
+                                        themeColors.accent.copy(alpha = 0.27f * animBoxAlpha),
+                                        Color.White.copy(alpha = 0.22f * animBoxAlpha)
+                                    ),
+                                    startY = animTop,
+                                    endY = animTop + h
+                                ),
+                                topLeft = tl,
+                                size = sz,
+                                cornerRadius = pillR,
+                                style = Stroke(width = 1.15.dp.toPx())
+                            )
+                        }
                         ReadingCursorStyle.BUBBLE -> {
                             val pillR = CornerRadius(h / 2f, h / 2f)
                             drawRoundRect(
@@ -3720,6 +4180,55 @@ private fun JustifiedMushafCanvasBlock(
                                     size = sz,
                                     cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
                                     style = Stroke(width = 1.dp.toPx())
+                                )
+                            }
+                            ReadingCursorStyle.LIQUID_GLASS -> {
+                                // Modeled after LiquidGlassBars: full pill radius, bevel rim (0.27), top specular sheen (0.45), crisp non-obscuring tint
+                                val pillR = CornerRadius(h / 2f, h / 2f)
+                                drawRoundRect(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.24f * animBoxAlpha),
+                                            themeColors.accent.copy(alpha = 0.14f * animBoxAlpha),
+                                            Color.Black.copy(alpha = 0.08f * animBoxAlpha)
+                                        ),
+                                        startY = animTop,
+                                        endY = animTop + h
+                                    ),
+                                    topLeft = tl,
+                                    size = sz,
+                                    cornerRadius = pillR
+                                )
+                                // Specular top curved gloss highlight (0.45)
+                                drawLine(
+                                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = 0.45f * animBoxAlpha),
+                                            Color.Transparent
+                                        ),
+                                        startX = animLeft,
+                                        endX = animRight
+                                    ),
+                                    start = Offset(animLeft + h * 0.35f, animTop + 1.4.dp.toPx()),
+                                    end = Offset(animRight - h * 0.35f, animTop + 1.4.dp.toPx()),
+                                    strokeWidth = 1.4.dp.toPx()
+                                )
+                                // Crisp bevel glass edge highlight (0.27)
+                                drawRoundRect(
+                                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.45f * animBoxAlpha),
+                                            themeColors.accent.copy(alpha = 0.27f * animBoxAlpha),
+                                            Color.White.copy(alpha = 0.22f * animBoxAlpha)
+                                        ),
+                                        startY = animTop,
+                                        endY = animTop + h
+                                    ),
+                                    topLeft = tl,
+                                    size = sz,
+                                    cornerRadius = pillR,
+                                    style = Stroke(width = 1.15.dp.toPx())
                                 )
                             }
                             ReadingCursorStyle.BUBBLE -> {
@@ -4505,8 +5014,20 @@ private fun DisplayAndRecitationSheet(
                 )
             }
 
+            var secTrackingExpanded by remember { mutableStateOf(true) }
+            var secHifzExpanded by remember { mutableStateOf(false) }
+            var secRecExpanded by remember { mutableStateOf(false) }
+            var secDisplayExpanded by remember { mutableStateOf(false) }
+            var secAudioExpanded by remember { mutableStateOf(false) }
+
             // 1. Voice Tracking & AI
-            SettingsSectionHeader(title = strings.settingsSectionTracking, themeColors = themeColors)
+            SettingsSectionHeader(
+                title = strings.settingsSectionTracking,
+                themeColors = themeColors,
+                isExpanded = secTrackingExpanded,
+                onToggleExpand = { secTrackingExpanded = !secTrackingExpanded }
+            )
+            if (secTrackingExpanded) {
 
             // Verification Level (Words Only / Balanced / Tajweed)
             Column(
@@ -4749,13 +5270,21 @@ private fun DisplayAndRecitationSheet(
                         else -> null
                     }
                 }
-                val presets = listOf(
-                    ReadingPreset.FAST_HADR to (if (isAr) "ورد سريع" else "Fast Hadr"),
-                    ReadingPreset.BALANCED to (if (isAr) "تلاوة متوازنة" else "Balanced"),
-                    ReadingPreset.STRICT_HIFZ to (if (isAr) "اختبار حفظ" else "Strict Hifz"),
-                    ReadingPreset.FREE_FOLLOW to (if (isAr) "متابعة حرة" else "Free Follow"),
-                    ReadingPreset.TEACHING to (if (isAr) "تلقين" else "Teaching")
-                )
+                val customPresetPrefs = remember { context.getSharedPreferences("qurani_custom_preset", android.content.Context.MODE_PRIVATE) }
+                var customPresetTick by remember { mutableIntStateOf(0) }
+                val hasCustomPreset = remember(customPresetTick) {
+                    customPresetPrefs.getBoolean("saved", false)
+                }
+                val presets = buildList {
+                    add(ReadingPreset.FAST_HADR to (if (isAr) "ورد سريع" else "Fast Hadr"))
+                    add(ReadingPreset.BALANCED to (if (isAr) "تلاوة متوازنة" else "Balanced"))
+                    add(ReadingPreset.STRICT_HIFZ to (if (isAr) "اختبار حفظ" else "Strict Hifz"))
+                    add(ReadingPreset.FREE_FOLLOW to (if (isAr) "متابعة حرة" else "Free Follow"))
+                    add(ReadingPreset.TEACHING to (if (isAr) "تلقين" else "Teaching"))
+                    if (hasCustomPreset) {
+                        add(ReadingPreset.CUSTOM to (if (isAr) "مخصص" else "Custom"))
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4821,6 +5350,18 @@ private fun DisplayAndRecitationSheet(
                                                 autoSkipMinorMistakes = true,
                                                 strictHifzMode = false
                                             )
+                                            ReadingPreset.CUSTOM -> s.copy(
+                                                recitationPace = runCatching { RecitationPace.valueOf(customPresetPrefs.getString("pace", s.recitationPace.name) ?: s.recitationPace.name) }.getOrDefault(s.recitationPace),
+                                                wordTrackingMode = runCatching { WordTrackingMode.valueOf(customPresetPrefs.getString("mode", s.wordTrackingMode.name) ?: s.wordTrackingMode.name) }.getOrDefault(s.wordTrackingMode),
+                                                verificationLevel = runCatching { VerificationLevel.valueOf(customPresetPrefs.getString("ver", s.verificationLevel.name) ?: s.verificationLevel.name) }.getOrDefault(s.verificationLevel),
+                                                hifzErrorPolicy = runCatching { HifzErrorPolicy.valueOf(customPresetPrefs.getString("policy", s.hifzErrorPolicy.name) ?: s.hifzErrorPolicy.name) }.getOrDefault(s.hifzErrorPolicy),
+                                                strictHifzMode = customPresetPrefs.getBoolean("strict", s.strictHifzMode),
+                                                hifzHideMode = customPresetPrefs.getBoolean("hide", s.hifzHideMode),
+                                                followRecitation = customPresetPrefs.getBoolean("follow", s.followRecitation),
+                                                errorAlertEnabled = customPresetPrefs.getBoolean("alert", s.errorAlertEnabled),
+                                                errorHapticEnabled = customPresetPrefs.getBoolean("haptic", s.errorHapticEnabled),
+                                                trackingSensitivity = customPresetPrefs.getFloat("sens", s.trackingSensitivity)
+                                            )
                                             ReadingPreset.TEACHING -> s.copy(
                                                 recitationPace = RecitationPace.SLOW_TARTIL,
                                                 wordTrackingMode = WordTrackingMode.WORD_BY_WORD,
@@ -4850,6 +5391,58 @@ private fun DisplayAndRecitationSheet(
                                 )
                             }
                         }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isAr) "حفظ الإعدادات الحالية كوضع مخصص" else "Save current as Custom Preset",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = themeColors.accent,
+                        fontFamily = QuraniFonts.uiArabic(context),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(themeColors.accent.copy(alpha = 0.14f))
+                            .clickable {
+                                customPresetPrefs.edit()
+                                    .putBoolean("saved", true)
+                                    .putString("pace", settings.recitationPace.name)
+                                    .putString("mode", settings.wordTrackingMode.name)
+                                    .putString("ver", settings.verificationLevel.name)
+                                    .putString("policy", settings.hifzErrorPolicy.name)
+                                    .putBoolean("strict", settings.strictHifzMode)
+                                    .putBoolean("hide", settings.hifzHideMode)
+                                    .putBoolean("follow", settings.followRecitation)
+                                    .putBoolean("alert", settings.errorAlertEnabled)
+                                    .putBoolean("haptic", settings.errorHapticEnabled)
+                                    .putFloat("sens", settings.trackingSensitivity)
+                                    .apply()
+                                customPresetTick += 1
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (isAr) "تم حفظ وضع القراءة المخصص" else "Custom preset saved",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                    if (hasCustomPreset) {
+                        Text(
+                            text = if (isAr) "حذف المخصص" else "Delete",
+                            fontSize = 11.sp,
+                            color = Color(0xFFE05263),
+                            fontFamily = QuraniFonts.uiArabic(context),
+                            modifier = Modifier
+                                .clickable {
+                                    customPresetPrefs.edit().clear().apply()
+                                    customPresetTick += 1
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
@@ -5024,8 +5617,15 @@ private fun DisplayAndRecitationSheet(
 
             HorizontalDivider(color = themeColors.border)
 
+            }
             // 2. Hifz & Tajweed
-            SettingsSectionHeader(title = strings.settingsSectionHifz, themeColors = themeColors)
+            SettingsSectionHeader(
+                title = strings.settingsSectionHifz,
+                themeColors = themeColors,
+                isExpanded = secHifzExpanded,
+                onToggleExpand = { secHifzExpanded = !secHifzExpanded }
+            )
+            if (secHifzExpanded) {
             SettingSwitchRow(
                 title = strings.hifzHideMode,
                 subtitle = strings.hifzHideModeDesc,
@@ -5150,10 +5750,15 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(showNextPageHintInHifz = c) } }
             )
+            }
+            HorizontalDivider(color = themeColors.border)
             SettingsSectionHeader(
                 title = if (isAr) "التسجيل الصوتي والميزات الذكية" else "Recording & Smart Features",
-                themeColors = themeColors
+                themeColors = themeColors,
+                isExpanded = secRecExpanded,
+                onToggleExpand = { secRecExpanded = !secRecExpanded }
             )
+            if (secRecExpanded) {
             SettingSwitchRow(
                 title = if (isAr) "تسجيل جلسات التسميع (AAC خفيف)" else "Record Recitation Sessions (AAC)",
                 subtitle = if (isAr) "يحفظ صوت التسميع بجودة نقية وحجم صغير (~25MB/ساعة) مع ختم توقيت الأخطاء" else "Saves recitation audio (~25MB/hr) with mistake timestamps",
@@ -5299,8 +5904,15 @@ private fun DisplayAndRecitationSheet(
 
             HorizontalDivider(color = themeColors.border)
 
+            }
             // 3. Screen & Layout
-            SettingsSectionHeader(title = strings.settingsSectionDisplayScreen, themeColors = themeColors)
+            SettingsSectionHeader(
+                title = strings.settingsSectionDisplayScreen,
+                themeColors = themeColors,
+                isExpanded = secDisplayExpanded,
+                onToggleExpand = { secDisplayExpanded = !secDisplayExpanded }
+            )
+            if (secDisplayExpanded) {
             Text(
                 text = strings.pageTransitionLabel,
                 color = themeColors.textPrimary,
@@ -5368,6 +5980,7 @@ private fun DisplayAndRecitationSheet(
                     listOf(
                         ReadingCursorStyle.GLOW to strings.cursorGlow,
                         ReadingCursorStyle.GLASS to strings.cursorGlass,
+                        ReadingCursorStyle.LIQUID_GLASS to (if (isAr) "زجاج سائل" else "Liquid Glass"),
                         ReadingCursorStyle.BUBBLE to (if (isAr) "فقاعة" else "Bubble"),
                         ReadingCursorStyle.UNDERLINE to (if (isAr) "خط سفلي" else "Underline"),
                         ReadingCursorStyle.FRAME to (if (isAr) "إطار ذهبي" else "Gold Frame")
@@ -5437,8 +6050,15 @@ private fun DisplayAndRecitationSheet(
 
             HorizontalDivider(color = themeColors.border)
 
+            }
             // 4. Audio & Scrolling
-            SettingsSectionHeader(title = strings.settingsSectionAudioScroll, themeColors = themeColors)
+            SettingsSectionHeader(
+                title = strings.settingsSectionAudioScroll,
+                themeColors = themeColors,
+                isExpanded = secAudioExpanded,
+                onToggleExpand = { secAudioExpanded = !secAudioExpanded }
+            )
+            if (secAudioExpanded) {
             SettingSwitchRow(
                 title = strings.autoScroll,
                 subtitle = null,
@@ -5476,6 +6096,7 @@ private fun DisplayAndRecitationSheet(
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(downloadWifiOnly = c) } }
             )
+            }
             HorizontalDivider(color = themeColors.border)
             var devTapCount by remember { mutableIntStateOf(0) }
             var showDevOptionsDialog by remember { mutableStateOf(false) }
@@ -6125,22 +6746,41 @@ private fun SearchQuranSheet(
 @Composable
 private fun SettingsSectionHeader(
     title: String,
-    themeColors: ThemeColors
+    themeColors: ThemeColors,
+    isExpanded: Boolean? = null,
+    onToggleExpand: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = themeColors.accent.copy(alpha = 0.12f),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onToggleExpand != null) Modifier.clickable { onToggleExpand() } else Modifier)
     ) {
-        Text(
-            text = title,
-            color = themeColors.accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = QuraniFonts.uiArabic(context),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = themeColors.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = QuraniFonts.uiArabic(context)
+            )
+            if (isExpanded != null) {
+                Text(
+                    text = if (isExpanded) "▲" else "▼",
+                    color = themeColors.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 

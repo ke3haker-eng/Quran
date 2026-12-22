@@ -101,7 +101,7 @@ class OfflineAudioPlayer(private val context: Context) {
     }
 
     fun getAvailableRecitersForSurah(surahNumber: Int): List<ReciterInfo> {
-        return AVAILABLE_RECITERS.filter { rec ->
+        return OnlineReciterCatalog.getAllReciters(context).filter { rec ->
             val local = getDownloadedFile(surahNumber, rec.id)
             (local.exists() && local.length() > 8192L) || (rec.id == "afs" && hasBundledAudio(surahNumber))
         }
@@ -175,7 +175,7 @@ class OfflineAudioPlayer(private val context: Context) {
 
         val resolvedSurah = surahName.ifBlank { "سورة $surahNumber" }
         val resolvedReciter = reciterName.ifBlank {
-            AVAILABLE_RECITERS.firstOrNull { it.id == reciterId }?.nameAr ?: "قرآني"
+            OnlineReciterCatalog.findById(context, reciterId)?.nameAr ?: "قرآني"
         }
         val mediaItem = MediaItem.Builder()
             .setUri(mediaUri)

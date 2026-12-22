@@ -2,6 +2,7 @@ package com.qurani.app.data.local
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -131,11 +132,22 @@ object SessionReportCardHelper {
         canvas.drawText("تطبيق قرآني — Qurani  •  $dateStr", width / 2f, 965f, footerPaint)
 
         val outDir = File(context.cacheDir, "shared_reports").apply { mkdirs() }
-        val outFile = File(outDir, "session_report_${System.currentTimeMillis()}.png")
+        val fileName = QuraniStorageHelper.uniqueReportImageName()
+        val outFile = File(outDir, fileName)
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
         }
         bitmap.recycle()
+        val savedPublic = QuraniStorageHelper.copyFileToDownloads(
+            context = context,
+            sourceFile = outFile,
+            subDir = QuraniStorageHelper.SUBDIR_REPORTS,
+            displayName = fileName,
+            mimeType = "image/png"
+        )
+        if (savedPublic) {
+            Toast.makeText(context, "تم حفظ التقرير في Download/Qurani/Reports", Toast.LENGTH_SHORT).show()
+        }
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         val intent = Intent(Intent.ACTION_SEND).apply {

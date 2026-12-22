@@ -66,7 +66,46 @@ class SherpaRecitationEngine(private val context: Context) {
     private var decodeJob: Job? = null
 
     private val bufferLock = Any()
-    private val ringBuffer = ArrayList<Float>(40000)
+    // Zero-allocation primitive rolling PCM buffer (prevents Float boxing GC spikes)
+    private val maxRingCap = 48000
+    private val ringArray = FloatArray(maxRingCap)
+    private var ringCount = 0
+
+    private fun ringClear() {
+        ringCount = 0
+    }
+
+    private fun ringAppend(src: FloatArray, len: Int) {
+        if (len >= maxRingCap) {
+            System.arraycopy(src, len - maxRingCap, ringArray, 0, maxRingCap)
+            ringCount = maxRingCap
+            return
+        }
+        val overflow = (ringCount + len) - maxRingCap
+        if (overflow > 0) {
+            System.arraycopy(ringArray, overflow, ringArray, 0, ringCount - overflow)
+            ringCount -= overflow
+        }
+        System.arraycopy(src, 0, ringArray, ringCount, len)
+        ringCount += len
+    }
+
+    private fun ringTrimLast(keep: Int) {
+        val k = keep.coerceIn(0, ringCount)
+        if (k == ringCount) return
+        if (k == 0) {
+            ringCount = 0
+            return
+        }
+        System.arraycopy(ringArray, ringCount - k, ringArray, 0, k)
+        ringCount = k
+    }
+
+    private fun ringSnapshot(): FloatArray {
+        val out = FloatArray(ringCount)
+        System.arraycopy(ringArray, 0, out, 0, ringCount)
+        return out
+    }
     @Volatile private var hasActiveSpeechForDecode: Boolean = false
     @Volatile private var speechEndedJustNow: Boolean = false
 
@@ -188,7 +227,8 @@ class SherpaRecitationEngine(private val context: Context) {
         engineType: VoiceEngineType = VoiceEngineType.SHERPA_ZIPFORMER,
         noiseSuppressionEnabled: Boolean = true,
         fastResponseMode: Boolean = true,
-        recitationPace: RecitationPace = RecitationPace.BALANCED
+        recitationPace: RecitationPace = RecitationPace.BALANCED,
+        autoCalibrateMicSensitivity: Boolean = true
     ) {
         val readyForPack = loadedPackId == packId && when (engineType) {
             VoiceEngineType.SHERPA_ZIPFORMER, VoiceEngineType.SHERPA_NEMO_CTC -> recognizer != null
@@ -196,10 +236,10 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         if (!readyForPack) {
             initModel(modelDir, packId, packDir, engineType) {
-                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace)
+                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity)
             }
         } else {
-            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace)
+            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity)
         }
     }
 
@@ -207,7 +247,8 @@ class SherpaRecitationEngine(private val context: Context) {
     private fun startAudioCapture(
         noiseSuppressionEnabled: Boolean,
         fastResponseMode: Boolean,
-        recitationPace: RecitationPace
+        recitationPace: RecitationPace,
+        autoCalibrateMicSensitivity: Boolean
     ) {
         val hasEngine = recognizer != null || onnxEngine.isReady()
         if (!hasEngine) return
@@ -251,7 +292,7 @@ class SherpaRecitationEngine(private val context: Context) {
         }
 
         synchronized(bufferLock) {
-            ringBuffer.clear()
+            ringClear()
         }
         hasActiveSpeechForDecode = false
         speechEndedJustNow = false
@@ -299,8 +340,13 @@ class SherpaRecitationEngine(private val context: Context) {
                 }
                 val rms = sqrt(sumSq / read).toFloat()
 
-                val speechThreshold = max(0.008f, noiseFloorRms * 1.65f)
-                val isSpeechFrame = rms >= speechThreshold && peak >= 0.012f
+                val speechThreshold = if (autoCalibrateMicSensitivity) {
+                    max(0.008f, noiseFloorRms * 1.65f)
+                } else {
+                    0.011f
+                }
+                val peakThreshold = if (autoCalibrateMicSensitivity) 0.012f else 0.015f
+                val isSpeechFrame = rms >= speechThreshold && peak >= peakThreshold
 
                 if (isSpeechFrame) {
                     silenceFrames = 0
@@ -308,28 +354,41 @@ class SherpaRecitationEngine(private val context: Context) {
                     hasActiveSpeechForDecode = speechFrames >= 1
                 } else {
                     silenceFrames++
-                    noiseFloorRms = (noiseFloorRms * 0.90f + rms * 0.10f).coerceIn(0.005f, 0.028f)
-                    if (speechFrames >= 1 && silenceFrames == 9) {
+                    if (autoCalibrateMicSensitivity) {
+                        // Asymmetric adaptation: drop fast on quiet, rise very slowly so soft consonants don't lift the gate
+                        noiseFloorRms = if (rms < noiseFloorRms) {
+                            (noiseFloorRms * 0.85f + rms * 0.15f).coerceIn(0.005f, 0.018f)
+                        } else {
+                            (noiseFloorRms * 0.99f + rms * 0.01f).coerceIn(0.005f, 0.018f)
+                        }
+                    }
+                    val pauseEdgeFrames = when (recitationPace) {
+                        RecitationPace.FAST_HADR -> 12
+                        RecitationPace.BALANCED -> 16
+                        RecitationPace.SLOW_TARTIL -> 20
+                    }
+                    if (speechFrames >= 1 && silenceFrames == pauseEdgeFrames) {
                         speechEndedJustNow = true
                     }
-                    if (silenceFrames > 10) {
+                    if (silenceFrames > pauseEdgeFrames + 2) {
                         speechFrames = 0
                         hasActiveSpeechForDecode = false
                     }
                 }
 
                 synchronized(bufferLock) {
-                    for (s in chunkFloats) ringBuffer.add(s)
-                    if (speechFrames == 0 && silenceFrames > 10) {
-                        if (ringBuffer.size > preRollSamples * 2) {
-                            val tail = ringBuffer.takeLast(preRollSamples)
-                            ringBuffer.clear()
-                            ringBuffer.addAll(tail)
+                    ringAppend(chunkFloats, read)
+                    val silenceResetLimit = when (recitationPace) {
+                        RecitationPace.FAST_HADR -> 14
+                        RecitationPace.BALANCED -> 18
+                        RecitationPace.SLOW_TARTIL -> 22
+                    }
+                    if (speechFrames == 0 && silenceFrames > silenceResetLimit) {
+                        if (ringCount > preRollSamples * 2) {
+                            ringTrimLast(preRollSamples)
                         }
-                    } else if (ringBuffer.size > maxWindowSamples) {
-                        val trimmed = ringBuffer.takeLast(maxWindowSamples)
-                        ringBuffer.clear()
-                        ringBuffer.addAll(trimmed)
+                    } else if (ringCount > maxWindowSamples) {
+                        ringTrimLast(maxWindowSamples)
                     }
                 }
             }
@@ -346,7 +405,7 @@ class SherpaRecitationEngine(private val context: Context) {
                 speechEndedJustNow = false
 
                 val samples: FloatArray? = synchronized(bufferLock) {
-                    if (ringBuffer.size < minDecodeSamples) null else ringBuffer.toFloatArray()
+                    if (ringCount < minDecodeSamples) null else ringSnapshot()
                 }
                 if (samples != null) {
                     val decoded = decodeChunk(samples, sampleRate)
@@ -357,10 +416,8 @@ class SherpaRecitationEngine(private val context: Context) {
 
                 if (isPauseEdge) {
                     synchronized(bufferLock) {
-                        val keepCount = (sampleRate * 0.45f).toInt().coerceAtMost(ringBuffer.size)
-                        val tail = ringBuffer.takeLast(keepCount)
-                        ringBuffer.clear()
-                        ringBuffer.addAll(tail)
+                        val keepCount = (sampleRate * 0.55f).toInt().coerceAtMost(ringCount)
+                        ringTrimLast(keepCount)
                     }
                 }
             }
@@ -444,7 +501,7 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         audioRecord = null
         synchronized(bufferLock) {
-            ringBuffer.clear()
+            ringClear()
         }
         if (_state.value is VoiceEngineState.Listening) {
             _state.value = VoiceEngineState.Ready
