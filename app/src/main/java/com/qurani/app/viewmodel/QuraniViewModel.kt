@@ -1050,9 +1050,10 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             sessionStartMillis = System.currentTimeMillis()
             sessionStartWordIndex = _activeWordGlobalIndex.value.coerceAtLeast(0)
             val recCfg = settings.value
-            if (recCfg.recordRecitationAudioEnabled) {
+            val useSingleMicRecording = recCfg.recordRecitationAudioEnabled
+            if (useSingleMicRecording) {
                 recitationRecorder.pruneOldRecordings(recCfg.recordingAutoDeleteDays)
-                recitationRecorder.startRecording("تسميع ص${_currentPageNumber.value}")
+                recitationRecorder.startPcmSession("تسميع ص${_currentPageNumber.value}")
             }
             maxReachedHifzIndex = _activeWordGlobalIndex.value
             pendingMistakeIndex = -1
@@ -1067,14 +1068,17 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 noiseSuppressionEnabled = settings.value.noiseSuppressionEnabled,
                 fastResponseMode = settings.value.fastResponseMode,
                 recitationPace = settings.value.recitationPace,
-                autoCalibrateMicSensitivity = settings.value.autoCalibrateMicSensitivity
+                autoCalibrateMicSensitivity = settings.value.autoCalibrateMicSensitivity,
+                onRawPcmFrame = if (useSingleMicRecording) { samples, count ->
+                    recitationRecorder.feedPcmFrame(samples, count)
+                } else null
             )
         }
     }
 
     fun stopRecitation() {
-        runCatching { recitationRecorder.stopAndSave("جلسة تسميع") }
         speechEngine.stopListening()
+        runCatching { recitationRecorder.stopAndSave("جلسة تسميع") }
         _lastHeardText.value = ""
         _mistakeAlert.value = null
         _hintFirstLetter.value = null
