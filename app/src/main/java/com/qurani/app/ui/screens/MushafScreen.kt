@@ -1894,12 +1894,62 @@ if (settings.showKhatmahTopProgressBar) {
                             )
                         )
                         if (ayah.words.isNotEmpty()) {
-                            Text(
-                                text = if (isArDlg) "اضغط على أي كلمة لسماع نطقها" else "Tap a word to hear pronunciation",
-                                color = themeColors.textSecondary,
-                                fontSize = 10.5.sp,
-                                fontFamily = QuraniFonts.uiArabic(context)
-                            )
+                            var cachingWbwSurah by remember(ayahKey) { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isArDlg) "اضغط على أي كلمة لسماع نطقها" else "Tap a word to hear pronunciation",
+                                    color = themeColors.textSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                                Text(
+                                    text = if (cachingWbwSurah) (if (isArDlg) "جاري التحميل..." else "Caching...") else (if (isArDlg) "حفظ نطق الآية" else "Cache Ayah"),
+                                    color = themeColors.accent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = QuraniFonts.uiArabic(context),
+                                    modifier = Modifier.clickable {
+                                        if (cachingWbwSurah) return@clickable
+                                        cachingWbwSurah = true
+                                        wbwScope.launch {
+                                            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                var okCount = 0
+                                                val dir = java.io.File(context.cacheDir, "wbw")
+                                                if (!dir.exists()) dir.mkdirs()
+                                                ayah.words.forEachIndexed { idx, _ ->
+                                                    runCatching {
+                                                        val fn = String.format(java.util.Locale.US, "%03d_%03d_%03d.mp3", ayah.surahNumber, ayah.numberInSurah, idx + 1)
+                                                        val f = java.io.File(dir, fn)
+                                                        if (f.exists() && f.length() >= 500L) {
+                                                            okCount++
+                                                        } else {
+                                                            val conn = java.net.URL("https://verses.quran.com/wbw/$fn").openConnection() as java.net.HttpURLConnection
+                                                            conn.connectTimeout = 8000
+                                                            conn.readTimeout = 8000
+                                                            if (conn.responseCode == 200) {
+                                                                conn.inputStream.use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
+                                                                if (f.length() >= 500L) okCount++
+                                                            }
+                                                            conn.disconnect()
+                                                        }
+                                                    }
+                                                }
+                                                okCount
+                                            }
+                                            cachingWbwSurah = false
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                if (isArDlg) "تم حفظ $saved/${ayah.words.size} كلمة أوفلاين" else "Cached $saved/${ayah.words.size} words offline",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                )
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -4906,6 +4956,22 @@ private fun DisplayAndRecitationSheet(
                     }
                 }
             }
+
+            // Added directly under font selector for easy access to Uthmani & dagger-alif fixes
+            SettingSwitchRow(
+                title = if (isAr) "ضبط التشكيل المتقدم (OpenType)" else "OpenType Tashkeel Fix",
+                subtitle = if (isAr) "يفعّل خصائص kern, liga, mark, mkmk لتحسين موقع الحركات والألف الخنجرية" else "Enables mark/mkmk shaping for accurate diacritics and dagger alif",
+                checked = settings.tashkeelFeatureFix,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(tashkeelFeatureFix = c) } }
+            )
+            SettingSwitchRow(
+                title = if (isAr) "تحسين العلامات العثمانية" else "Uthmani Marks Sanitizer",
+                subtitle = if (isAr) "يعالج رسم الكلمات التي تتأثر بحذف الألف الخنجرية على أندرويد" else "Sanitizes Uthmani marks affected by HarfBuzz shaping on Android",
+                checked = settings.uthmaniMarksFix,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(uthmaniMarksFix = c) } }
+            )
 
             SettingSwitchRow(
                 title = strings.fitMushaf15Lines,

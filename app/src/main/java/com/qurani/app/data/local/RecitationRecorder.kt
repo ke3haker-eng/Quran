@@ -1,6 +1,10 @@
 package com.qurani.app.data.local
 
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Build
 import org.json.JSONArray
@@ -31,6 +35,11 @@ data class SavedRecordingMeta(
 class RecitationRecorder(private val context: Context) {
 
     private var recorder: MediaRecorder? = null
+    private var aacCodec: MediaCodec? = null
+    private var aacMuxer: MediaMuxer? = null
+    private var aacTrackIndex: Int = -1
+    private var aacMuxerStarted: Boolean = false
+    private var pcmSamplesWritten: Long = 0L
     private var currentFile: File? = null
     private var startedAtMs: Long = 0L
     private val stamps = mutableListOf<RecordedMistakeStamp>()
@@ -39,7 +48,7 @@ class RecitationRecorder(private val context: Context) {
         return File(context.filesDir, "recordings").apply { mkdirs() }
     }
 
-    fun isRecording(): Boolean = recorder != null
+    fun isRecording(): Boolean = recorder != null || aacCodec != null
 
     fun currentElapsedMs(): Long {
         return if (startedAtMs > 0L && recorder != null) {
@@ -92,19 +101,126 @@ class RecitationRecorder(private val context: Context) {
         }.getOrDefault(false)
     }
 
+
+    /**
+     * Single-mic recording mode: accepts 16 kHz mono PCM frames directly from
+     * SherpaRecitationEngine so only one AudioRecord is ever opened on the device.
+     */
+    fun startPcmSession(sessionLabel: String): Boolean {
+        stopAndSave(sessionLabel)
+        return runCatching {
+            val dir = recordingsDir()
+            val outFile = File(dir, "rec_${System.currentTimeMillis()}.m4a")
+            val fmt = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 16000, 1).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 48000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
+            }
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            aacCodec = codec
+            aacMuxer = muxer
+            aacTrackIndex = -1
+            aacMuxerStarted = false
+            pcmSamplesWritten = 0L
+            currentFile = outFile
+            startedAtMs = System.currentTimeMillis()
+            stamps.clear()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun feedPcmFrame(samples: ShortArray, count: Int) {
+        val codec = aacCodec ?: return
+        val muxer = aacMuxer ?: return
+        if (count <= 0) return
+        runCatching {
+            val inIdx = codec.dequeueInputBuffer(0L)
+            if (inIdx >= 0) {
+                val buf = codec.getInputBuffer(inIdx) ?: return
+                buf.clear()
+                val byteCount = (count * 2).coerceAtMost(buf.remaining())
+                val shortsToWrite = byteCount / 2
+                for (i in 0 until shortsToWrite) {
+                    val v = samples[i].toInt()
+                    buf.put((v and 0xFF).toByte())
+                    buf.put(((v ushr 8) and 0xFF).toByte())
+                }
+                val ptsUs = (pcmSamplesWritten * 1_000_000L) / 16000L
+                pcmSamplesWritten += shortsToWrite
+                codec.queueInputBuffer(inIdx, 0, shortsToWrite * 2, ptsUs, 0)
+            }
+            drainAacEncoder(codec, muxer, false)
+        }
+    }
+
+    private fun drainAacEncoder(codec: MediaCodec, muxer: MediaMuxer, eos: Boolean) {
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            val outIdx = codec.dequeueOutputBuffer(info, if (eos) 10_000L else 0L)
+            when {
+                outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                    if (!eos) break
+                }
+                outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    if (!aacMuxerStarted) {
+                        aacTrackIndex = muxer.addTrack(codec.outputFormat)
+                        muxer.start()
+                        aacMuxerStarted = true
+                    }
+                }
+                outIdx >= 0 -> {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && info.size > 0 && aacMuxerStarted &&
+                        (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                    ) {
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
+                        muxer.writeSampleData(aacTrackIndex, outBuf, info)
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                }
+            }
+        }
+    }
+
     fun stopAndSave(title: String = "جلسة تسميع"): SavedRecordingMeta? {
-        val mr = recorder ?: return null
+        val mr = recorder
+        val codec = aacCodec
+        val muxer = aacMuxer
+        if (mr == null && codec == null) return null
         val file = currentFile ?: return null
         val durationMs = currentElapsedMs()
         recorder = null
+        aacCodec = null
+        aacMuxer = null
         currentFile = null
         startedAtMs = 0L
 
-        runCatching {
-            mr.stop()
+        if (mr != null) {
+            runCatching { mr.stop() }
+            runCatching { mr.release() }
         }
-        runCatching {
-            mr.release()
+        if (codec != null && muxer != null) {
+            runCatching {
+                val inIdx = codec.dequeueInputBuffer(10_000L)
+                if (inIdx >= 0) {
+                    val ptsUs = (pcmSamplesWritten * 1_000_000L) / 16000L
+                    codec.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                }
+                drainAacEncoder(codec, muxer, true)
+            }
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            if (aacMuxerStarted) {
+                runCatching { muxer.stop() }
+            }
+            runCatching { muxer.release() }
+            aacTrackIndex = -1
+            aacMuxerStarted = false
         }
 
         if (!file.exists() || file.length() < 1024L) {

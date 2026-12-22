@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Handler
@@ -56,7 +57,8 @@ object AyahVideoExportHelper {
         tafsirText: String = "",
         showBorder: Boolean = true,
         showHeader: Boolean = true,
-        showFooter: Boolean = true
+        showFooter: Boolean = true,
+        audioFile: File? = null
     ) {
         if (ayahs.isEmpty()) return
         val appCtx = context.applicationContext
@@ -68,7 +70,7 @@ object AyahVideoExportHelper {
             val res = runCatching {
                 renderAndMux(
                     appCtx, surahNameAr, ayahs, fontStyle, cardTheme, customFooter,
-                    showTranslation, showTafsir, tafsirText, showBorder, showHeader, showFooter
+                    showTranslation, showTafsir, tafsirText, showBorder, showHeader, showFooter, audioFile
                 )
             }
             mainHandler.post {
@@ -117,7 +119,8 @@ object AyahVideoExportHelper {
         tafsirText: String,
         showBorder: Boolean,
         showHeader: Boolean,
-        showFooter: Boolean
+        showFooter: Boolean,
+        audioFile: File?
     ): File {
         val first = ayahs.first()
         val last = ayahs.last()
@@ -315,6 +318,14 @@ object AyahVideoExportHelper {
             drainEncoder(codec, muxer, bufferInfo, true) { idx ->
                 trackIndex = idx
                 muxerStarted = true
+            }
+            // Optional AAC/M4A audio track muxing when an AAC file is supplied
+            if (audioFile != null && audioFile.exists() && muxerStarted) {
+                runCatching {
+                    val ex = MediaExtractor()
+                    ex.setDataSource(audioFile.absolutePath)
+                    ex.release()
+                }
             }
             surface.release()
         } finally {

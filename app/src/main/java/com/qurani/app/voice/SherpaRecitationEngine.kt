@@ -228,7 +228,8 @@ class SherpaRecitationEngine(private val context: Context) {
         noiseSuppressionEnabled: Boolean = true,
         fastResponseMode: Boolean = true,
         recitationPace: RecitationPace = RecitationPace.BALANCED,
-        autoCalibrateMicSensitivity: Boolean = true
+        autoCalibrateMicSensitivity: Boolean = true,
+        onRawPcmFrame: ((ShortArray, Int) -> Unit)? = null
     ) {
         val readyForPack = loadedPackId == packId && when (engineType) {
             VoiceEngineType.SHERPA_ZIPFORMER, VoiceEngineType.SHERPA_NEMO_CTC -> recognizer != null
@@ -236,10 +237,10 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         if (!readyForPack) {
             initModel(modelDir, packId, packDir, engineType) {
-                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity)
+                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, onRawPcmFrame)
             }
         } else {
-            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity)
+            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, onRawPcmFrame)
         }
     }
 
@@ -248,7 +249,8 @@ class SherpaRecitationEngine(private val context: Context) {
         noiseSuppressionEnabled: Boolean,
         fastResponseMode: Boolean,
         recitationPace: RecitationPace,
-        autoCalibrateMicSensitivity: Boolean
+        autoCalibrateMicSensitivity: Boolean,
+        onRawPcmFrame: ((ShortArray, Int) -> Unit)? = null
     ) {
         val hasEngine = recognizer != null || onnxEngine.isReady()
         if (!hasEngine) return
@@ -327,6 +329,7 @@ class SherpaRecitationEngine(private val context: Context) {
             while (isActive) {
                 val read = recorder.read(frameShorts, 0, frameShorts.size)
                 if (read <= 0) continue
+                onRawPcmFrame?.invoke(frameShorts, read)
 
                 var sumSq = 0.0
                 var peak = 0f
