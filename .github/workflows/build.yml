@@ -146,6 +146,13 @@ jobs:
               -o app/src/main/assets/asr-quran/spelling.json || true
           fi
 
+          mkdir -p app/src/main/assets/vad
+          if [ ! -f "app/src/main/assets/vad/silero_vad.onnx" ]; then
+            curl -fsSL --retry 3 "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" \
+              -o app/src/main/assets/vad/silero_vad.onnx || rm -f app/src/main/assets/vad/silero_vad.onnx || true
+          fi
+          ls -lh app/src/main/assets/vad/ 2>/dev/null || true
+
           if [ -f "tools/patch_ort_aar.py" ]; then
             python3 tools/patch_ort_aar.py
           fi
@@ -197,37 +204,6 @@ jobs:
           make_latest: true
           generate_release_notes: true
 
-      - name: Auto-Update Public update.json
-        if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          UPDATES_TOKEN: ${{ secrets.UPDATES_REPO_TOKEN }}
-        run: |
-          if [ -z "$UPDATES_TOKEN" ]; then
-            echo "UPDATES_REPO_TOKEN not set; skipping update.json push."
-            exit 0
-          fi
-          git clone "https://x-access-token:${UPDATES_TOKEN}@github.com/ke3haker-e/qurani-updates.git" _updates_repo
-          cat <<EOF > _updates_repo/update.json
-          {
-            "latest_version_code": ${VERSION_CODE},
-            "latest_version": "${VERSION_NAME}",
-            "min_supported_version_code": 1,
-            "update_title": "يتوفر تحديث جديد!",
-            "update_message": "يتوفر إصدار جديد من تطبيق قرآني (v${VERSION_NAME}).",
-            "changelog": [
-              "تحسينات عامة وإصلاحات في الأداء"
-            ],
-            "download_url": "https://t.me/mohammedyasein2005"
-          }
-          EOF
-          cd _updates_repo
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add update.json
-          git diff --cached --quiet || (git commit -m "chore: update to v${VERSION_NAME} (${VERSION_CODE})" && git push)
-          cd ..
-          rm -rf _updates_repo
-
       - name: Commit Extracted Files & Delete Root ZIP
         if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
@@ -235,7 +211,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           rm -f *.zip
           git checkout HEAD -- .github/workflows/ 2>/dev/null || true
-          rm -rf app/libs/*.aar app/src/main/assets/asr-quran app/src/main/assets/audio app/src/main/assets/fonts app/src/main/assets/quran release_outputs
+          rm -rf app/libs/*.aar app/src/main/assets/asr-quran app/src/main/assets/vad app/src/main/assets/audio app/src/main/assets/fonts app/src/main/assets/quran release_outputs
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: extract project archive and remove root zip [skip ci]"
