@@ -336,9 +336,9 @@ class SherpaRecitationEngine(private val context: Context) {
         _state.value = VoiceEngineState.Listening
 
         val maxWindowSec = when (recitationPace) {
-            RecitationPace.FAST_HADR -> 1.85f
-            RecitationPace.BALANCED -> 2.15f
-            RecitationPace.SLOW_TARTIL -> 2.65f
+            RecitationPace.FAST_HADR -> 2.10f
+            RecitationPace.BALANCED -> 2.50f
+            RecitationPace.SLOW_TARTIL -> 3.00f
         }
         val maxWindowSamples = (sampleRate * maxWindowSec).toInt()
         val preRollSamples = (sampleRate * 0.40f).toInt()
@@ -484,7 +484,7 @@ class SherpaRecitationEngine(private val context: Context) {
                     adaptiveCadenceMs = maxOf(baseCadenceMs, (decElapsedMs * 0.55f).toLong()).coerceIn(baseCadenceMs, 380L)
                     if (decoded.isNotBlank()) {
                         val nowEmit = System.currentTimeMillis()
-                        val isDuplicate = decoded == lastEmittedTranscript && (nowEmit - lastEmittedAtMs) < 1800L
+                        val isDuplicate = decoded == lastEmittedTranscript && (nowEmit - lastEmittedAtMs) < 650L
                         if (!isDuplicate || isFlushNow) {
                             lastEmittedTranscript = decoded
                             lastEmittedAtMs = nowEmit

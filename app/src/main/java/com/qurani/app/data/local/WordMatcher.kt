@@ -271,15 +271,27 @@ class WordMatcher(
                 val tok2 = tokens[i + 1]
                 if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
                 val mergedTarget = tok1.normalizedText + tok2.normalizedText
-                val idghamTarget = if (tok1.normalizedText.endsWith('ن') &&
-                    tok2.normalizedText.firstOrNull() in idghamLetters
-                ) {
+                val t2First = tok2.normalizedText.firstOrNull()
+                val idghamTarget = if (tok1.normalizedText.endsWith('ن') && t2First in idghamLetters) {
+                    tok1.normalizedText.dropLast(1) + tok2.normalizedText
+                } else {
+                    ""
+                }
+                // Iqlab (ن + ب -> م + ب or dropped ن) & Idgham Shafawi (م + م -> م)
+                val iqlabTarget = if (tok1.normalizedText.endsWith('ن') && t2First == 'ب') {
+                    tok1.normalizedText.dropLast(1) + 'م' + tok2.normalizedText
+                } else {
+                    ""
+                }
+                val shafawiTarget = if (tok1.normalizedText.endsWith('م') && t2First == 'م') {
                     tok1.normalizedText.dropLast(1) + tok2.normalizedText
                 } else {
                     ""
                 }
                 if ((mergedTarget.isNotEmpty() && isWordMatch(latestWord, mergedTarget, effectiveThreshold, verificationLevel)) ||
-                    (idghamTarget.isNotEmpty() && isWordMatch(latestWord, idghamTarget, effectiveThreshold, verificationLevel))
+                    (idghamTarget.isNotEmpty() && isWordMatch(latestWord, idghamTarget, effectiveThreshold, verificationLevel)) ||
+                    (iqlabTarget.isNotEmpty() && isWordMatch(latestWord, iqlabTarget, effectiveThreshold, verificationLevel)) ||
+                    (shafawiTarget.isNotEmpty() && isWordMatch(latestWord, shafawiTarget, effectiveThreshold, verificationLevel))
                 ) {
                     pendingCrossSurahHits = 0
                     val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
@@ -289,6 +301,32 @@ class WordMatcher(
         }
 
 
+
+        // 1a-ghunnah. Two-word Ghunnah / Iqlab / Idgham split tolerance (e.g. ASR emits "مم بعد" or "م يعمل")
+        if (forwardSpoken.size >= 2) {
+            val sp1 = forwardSpoken[forwardSpoken.lastIndex - 1]
+            val sp2 = forwardSpoken.last()
+            for (i in safeCurrent until nearEnd) {
+                val tok1 = tokens[i]
+                val tok2 = tokens[i + 1]
+                if (lockSurahNoJump && (tok1.surahNumber != currentSurah || tok2.surahNumber != currentSurah)) continue
+                val n1 = tok1.normalizedText
+                val n2 = tok2.normalizedText
+                if (n1.endsWith('ن') && n2.isNotEmpty()) {
+                    val t2First = n2.first()
+                    val t1Dropped = n1.dropLast(1)
+                    val t1Iqlab = if (t2First == 'ب') t1Dropped + 'م' else ""
+                    val t1Matches = (t1Dropped.isNotEmpty() && isWordMatch(sp1, t1Dropped, effectiveThreshold, verificationLevel)) ||
+                        (t1Iqlab.isNotEmpty() && isWordMatch(sp1, t1Iqlab, effectiveThreshold, verificationLevel)) ||
+                        isWordMatch(sp1, n1, effectiveThreshold, verificationLevel)
+                    if (t1Matches && isWordMatch(sp2, n2, effectiveThreshold, verificationLevel)) {
+                        pendingCrossSurahHits = 0
+                        val missed = if (i > safeCurrent + 1) ((safeCurrent + 1) until i).toSet() else emptySet()
+                        return MatchResult(i + 1, tok2.pageNumber, tok2.ayahNumber, missed)
+                    }
+                }
+            }
+        }
 
         // 1c-catchup. If the reciter previously stepped back and is now catching up toward maxReachedHifzIndex, let them jump forward cleanly
         if (strictHifzMode && maxReachedHifzIndex > safeCurrent + 1 && spokenWords.size >= 2) {

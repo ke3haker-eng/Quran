@@ -30,6 +30,7 @@ class SileroVadDetector(private val context: Context) {
     private val sileroWindow = FloatArray(512)
     private var sileroFilled = 0
     private val srBuffer = LongBuffer.wrap(longArrayOf(16000L))
+    private var cachedSrTensor: OnnxTensor? = null
     private val inputMap = HashMap<String, OnnxTensor>(3)
 
     fun statusLabel(enabled: Boolean): String = when {
@@ -114,11 +115,12 @@ class SileroVadDetector(private val context: Context) {
         }
         val zcr = if (samples.size > 1) zeroCrossings.toFloat() / (samples.size - 1) else 0f
 
-        val minRmsFloor = if (quietVoiceMode) 0.0040f else 0.0105f
-        val mult = if (quietVoiceMode) 1.50f else 2.05f
+        val minRmsFloor = if (quietVoiceMode) 0.0032f else 0.0082f
+        val mult = if (quietVoiceMode) 1.45f else 1.85f
         val energyThreshold = maxOf(minRmsFloor, noiseFloorRms * mult)
-        val peakThreshold = if (quietVoiceMode) 0.0085f else 0.017f
-        val energyPass = rms >= energyThreshold && peak >= peakThreshold && zcr in 0.008f..0.42f
+        val peakThreshold = if (quietVoiceMode) 0.0070f else 0.0135f
+        // Lower ZCR floor (0.004f) preserves low-frequency nasal Ghunnah/madd resonance
+        val energyPass = rms >= energyThreshold && peak >= peakThreshold && zcr in 0.004f..0.42f
 
         if (!useSileroIfAvailable || !ensureLoaded()) {
             return energyPass
@@ -129,14 +131,14 @@ class SileroVadDetector(private val context: Context) {
             if (sileroFilled < 512) {
                 return energyPass
             }
-            // Fast energy pre-check avoids running ONNX inference on dead silence
-            if (rms < (if (quietVoiceMode) 0.0028f else 0.006f)) {
+            // Fast energy pre-check only skips true dead silence so soft Ghunnah/nasal hums still reach Silero
+            if (rms < (if (quietVoiceMode) 0.0018f else 0.0032f)) {
                 return false
             }
             val prob = runSileroInferenceLocked(sileroWindow)
-            // Lower thresholds tuned for Quranic madd/tartil + Hybrid OR so clear human voice is never muted
-            val probThreshold = if (quietVoiceMode) 0.16f else 0.28f
-            val strongEnergyPass = rms >= (energyThreshold * 1.25f) && peak >= peakThreshold && zcr in 0.008f..0.42f
+            // Tuned for Quranic madd/ghunnah/tartil + Hybrid OR so nasal resonance is never clipped
+            val probThreshold = if (quietVoiceMode) 0.14f else 0.24f
+            val strongEnergyPass = rms >= (energyThreshold * 1.20f) && peak >= peakThreshold && zcr in 0.004f..0.42f
             return if (prob >= 0f) (prob >= probThreshold) || strongEnergyPass else energyPass
         }
     }
@@ -146,26 +148,26 @@ class SileroVadDetector(private val context: Context) {
         val env = ortEnv ?: return -1f
         val session = ortSession ?: return -1f
         return runCatching {
-            srBuffer.rewind()
+            val srTensor = cachedSrTensor ?: run {
+                srBuffer.rewind()
+                OnnxTensor.createTensor(env, srBuffer, longArrayOf(1)).also { cachedSrTensor = it }
+            }
             val inputTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(window512), longArrayOf(1, 512))
-            val srTensor = OnnxTensor.createTensor(env, srBuffer, longArrayOf(1))
             val stTensor = OnnxTensor.createTensor(env, stateTensor)
             inputTensor.use { inp ->
-                srTensor.use { sr ->
-                    stTensor.use { st ->
-                        inputMap.clear()
-                        inputMap["input"] = inp
-                        inputMap["sr"] = sr
-                        inputMap["state"] = st
-                        val res = session.run(inputMap)
-                        res.use { outputs ->
-                            val outVal = (outputs[0].value as? Array<FloatArray>)?.firstOrNull()?.firstOrNull() ?: -1f
-                            val nextState = outputs.get(1).value as? Array<Array<FloatArray>>
-                            if (nextState != null) {
-                                stateTensor = nextState
-                            }
-                            outVal
+                stTensor.use { st ->
+                    inputMap.clear()
+                    inputMap["input"] = inp
+                    inputMap["sr"] = srTensor
+                    inputMap["state"] = st
+                    val res = session.run(inputMap)
+                    res.use { outputs ->
+                        val outVal = (outputs[0].value as? Array<FloatArray>)?.firstOrNull()?.firstOrNull() ?: -1f
+                        val nextState = outputs.get(1).value as? Array<Array<FloatArray>>
+                        if (nextState != null) {
+                            stateTensor = nextState
                         }
+                        outVal
                     }
                 }
             }
@@ -189,6 +191,8 @@ class SileroVadDetector(private val context: Context) {
     }
 
     fun release() = synchronized(vadLock) {
+        runCatching { cachedSrTensor?.close() }
+        cachedSrTensor = null
         runCatching { ortSession?.close() }
         ortSession = null
         ortEnv = null
