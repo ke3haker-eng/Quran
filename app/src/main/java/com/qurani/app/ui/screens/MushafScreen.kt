@@ -5668,20 +5668,6 @@ private fun DisplayAndRecitationSheet(
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
             SettingSwitchRow(
-                title = strings.maddHintsLabel,
-                subtitle = strings.maddHintsDesc,
-                checked = settings.maddDurationHintsEnabled,
-                themeColors = themeColors,
-                onCheckedChange = { c -> onUpdateSettings { it.copy(maddDurationHintsEnabled = c) } },
-                onLongPressHelp = {
-                    activeHelpInfo = SettingHelpInfo(
-                        title = strings.maddHintsLabel,
-                        description = strings.maddHintsDesc,
-                        impact = if (isAr) "لا يستهلك بطارية أو معالج إضافي لأنه يقرأ التوقيت من نفس مخرجات المحرك." else "Reads CTC timestamps from the active recognizer with zero extra CPU cost."
-                    )
-                }
-            )
-            SettingSwitchRow(
                 title = strings.floatingMicLabel,
                 subtitle = strings.floatingMicDesc,
                 checked = settings.floatingMicInFullscreen,

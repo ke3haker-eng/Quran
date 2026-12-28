@@ -344,9 +344,9 @@ class SherpaRecitationEngine(private val context: Context) {
         val preRollSamples = (sampleRate * 0.40f).toInt()
         val minDecodeSamples = (sampleRate * 0.20f).toInt()
         val baseCadenceMs = when (recitationPace) {
-            RecitationPace.FAST_HADR -> 140L
-            RecitationPace.BALANCED -> if (fastResponseMode) 160L else 210L
-            RecitationPace.SLOW_TARTIL -> 240L
+            RecitationPace.FAST_HADR -> if (fastResponseMode) 125L else 165L
+            RecitationPace.BALANCED -> if (fastResponseMode) 150L else 205L
+            RecitationPace.SLOW_TARTIL -> if (fastResponseMode) 195L else 255L
         }
         var adaptiveCadenceMs = baseCadenceMs
         var prevWordCount = 0

@@ -151,7 +151,7 @@ data class RecitationSettings(
     val errorHapticEnabled: Boolean = true,
     val autoLockSurahEnabled: Boolean = true,
     val autoAdvanceOnSurahEnd: Boolean = true,
-    val noiseSuppressionEnabled: Boolean = true,
+    val noiseSuppressionEnabled: Boolean = false,
     val strictHifzMode: Boolean = false,
     val hifzErrorPolicy: HifzErrorPolicy = HifzErrorPolicy.ACCURATE_COUNT,
     val hifzRevealAnimationEnabled: Boolean = true,

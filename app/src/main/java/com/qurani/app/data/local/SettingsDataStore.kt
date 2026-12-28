@@ -138,7 +138,7 @@ class SettingsDataStore(private val context: Context) {
             errorHapticEnabled = prefs[Keys.ERROR_HAPTIC_ENABLED] ?: true,
             autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
             autoAdvanceOnSurahEnd = prefs[Keys.AUTO_ADVANCE_SURAH_END] ?: true,
-            noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: true,
+            noiseSuppressionEnabled = prefs[Keys.NOISE_SUPPRESSION] ?: false,
             strictHifzMode = prefs[Keys.STRICT_HIFZ_MODE] ?: false,
             hifzErrorPolicy = prefs[Keys.HIFZ_ERROR_POLICY]?.let { runCatching { HifzErrorPolicy.valueOf(it) }.getOrNull() } ?: HifzErrorPolicy.ACCURATE_COUNT,
             hifzRevealAnimationEnabled = prefs[Keys.HIFZ_REVEAL_ANIMATION] ?: true,

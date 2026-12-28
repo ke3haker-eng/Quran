@@ -292,7 +292,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val effectivePrioritizeForward = when (cfg.wordTrackingMode) {
                     WordTrackingMode.WORD_BY_WORD -> true
-                    WordTrackingMode.FORWARD_PRIORITY -> true
+                    WordTrackingMode.FORWARD_PRIORITY -> cfg.prioritizeForwardProgress
                     WordTrackingMode.FREE -> false
                 }
                 val result = matcher.matchStreaming(
@@ -621,8 +621,11 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
             packDir = packDir,
             engineType = pack.engineType,
             noiseSuppressionEnabled = cfg.noiseSuppressionEnabled,
-            fastResponseMode = true,
-            recitationPace = cfg.recitationPace
+            fastResponseMode = cfg.fastResponseMode,
+            recitationPace = cfg.recitationPace,
+            autoCalibrateMicSensitivity = cfg.autoCalibrateMicSensitivity,
+            quietVoiceModeEnabled = cfg.quietVoiceModeEnabled,
+            sileroVadEnabled = cfg.sileroVadEnabled
         )
     }
 
