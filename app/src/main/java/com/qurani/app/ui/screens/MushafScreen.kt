@@ -803,7 +803,7 @@ if (settings.showKhatmahTopProgressBar) {
                     modifier = Modifier
                         .fillMaxWidth(pct)
                         .fillMaxHeight()
-                        .background(Color(0xFFC59B38))
+                        .background(themeColors.accent)
                 )
             }
         }
@@ -1959,13 +1959,28 @@ if (settings.showKhatmahTopProgressBar) {
                                 ayah.words.forEachIndexed { wIdx, wTok ->
                                     val isPlayingW = playingWbwIdx == wIdx
                                     val isLoadingW = loadingWbwIdx == wIdx
+                                    val wbwCachedName = remember(ayah.surahNumber, ayah.numberInSurah, wIdx) {
+                                        String.format(java.util.Locale.US, "%03d_%03d_%03d.mp3", ayah.surahNumber, ayah.numberInSurah, wIdx + 1)
+                                    }
+                                    val isWbwCached = remember(wbwCachedName, isPlayingW) {
+                                        val cf = java.io.File(java.io.File(context.cacheDir, "wbw"), wbwCachedName)
+                                        cf.exists() && cf.length() >= 500L
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isPlayingW) themeColors.accent else themeColors.surfaceElevated,
+                                        color = when {
+                                            isPlayingW -> themeColors.accent
+                                            isWbwCached -> Color(0xFF0E8A5F).copy(alpha = 0.14f)
+                                            else -> themeColors.surfaceElevated
+                                        },
                                         modifier = Modifier
                                             .border(
                                                 1.dp,
-                                                if (isPlayingW) themeColors.accent else themeColors.border,
+                                                when {
+                                                    isPlayingW -> themeColors.accent
+                                                    isWbwCached -> Color(0xFF0E8A5F).copy(alpha = 0.55f)
+                                                    else -> themeColors.border
+                                                },
                                                 RoundedCornerShape(8.dp)
                                             )
                                             .clickable {
@@ -2738,10 +2753,33 @@ private fun MushafPageContent(
     val uthmanicFont = remember(settings.fontStyle, page.pageNumber, qcfDownloadedPages) { QuraniFonts.mushaf(context, settings.fontStyle, page.pageNumber) }
     val uiFont = remember { QuraniFonts.uiArabic(context) }
 
-    val activeAyahKey = remember(activeWordGlobalIndex, page) {
-        page.ayahs.firstOrNull { ayah ->
-            ayah.words.any { it.globalIndex == activeWordGlobalIndex }
-        }?.let { it.surahNumber to it.numberInSurah }
+    val pageWordOrder = remember(page) {
+        page.ayahs.flatMap { it.words }.map { it.globalIndex }
+    }
+    val pageWordToAyahKey = remember(page) {
+        buildMap<Int, Pair<Int, Int>> {
+            for (ayah in page.ayahs) {
+                val key = ayah.surahNumber to ayah.numberInSurah
+                for (w in ayah.words) {
+                    put(w.globalIndex, key)
+                }
+            }
+        }
+    }
+    val activeAyahKey = remember(activeWordGlobalIndex, revealedHifzIndices, settings.hifzHideMode, pageWordOrder, pageWordToAyahKey) {
+        val spotlightWordIndex = when {
+            activeWordGlobalIndex < 0 ->
+                if (settings.hifzHideMode && revealedHifzIndices.isNotEmpty())
+                    pageWordOrder.firstOrNull { it !in revealedHifzIndices } ?: -1
+                else -1
+            settings.hifzHideMode ->
+                pageWordOrder.firstOrNull { it > activeWordGlobalIndex && it !in revealedHifzIndices }
+                    ?: pageWordOrder.firstOrNull { it !in revealedHifzIndices }
+                    ?: activeWordGlobalIndex
+            else ->
+                pageWordOrder.firstOrNull { it > activeWordGlobalIndex } ?: activeWordGlobalIndex
+        }
+        if (spotlightWordIndex < 0) null else pageWordToAyahKey[spotlightWordIndex]
     }
 
     val segments = remember(page) {
@@ -2835,7 +2873,12 @@ private fun MushafPageContent(
                                 onToggleDualSpread(false)
                                 event.changes.forEach { it.consume() }
                             } else if (zoom != 1f) {
-                                liveZoomScale = (liveZoomScale * zoom).coerceIn(0.75f, 3.20f)
+                                val fitMinSize = latestFitMinSize
+                                val baseSize = if (latestFit15Lines) fitMinSize else latestArabicSizeSp
+                                val maxSp = if (latestIsLandscape) 68f else 72f
+                                val minLiveScale = (fitMinSize / baseSize).coerceIn(0.65f, 1.0f)
+                                val maxLiveScale = (maxSp / baseSize).coerceIn(1.0f, 3.20f)
+                                liveZoomScale = (liveZoomScale * zoom).coerceIn(minLiveScale, maxLiveScale)
                                 event.changes.forEach { it.consume() }
                             }
                         }
@@ -2845,23 +2888,14 @@ private fun MushafPageContent(
                                 val baseSize = if (latestFit15Lines) fitMinSize else latestArabicSizeSp
                                 val rawNext = baseSize * liveZoomScale
                                 val maxSp = if (latestIsLandscape) 68f else 72f
-                                if (rawNext <= fitMinSize + 0.5f) {
-                                    liveZoomScale = 1f
-                                    onUpdateSettings {
-                                        it.copy(
-                                            fitMushaf15Lines = true,
-                                            arabicSizeSp = fitMinSize
-                                        )
-                                    }
-                                } else {
-                                    val nextSize = rawNext.coerceIn(fitMinSize, maxSp)
-                                    liveZoomScale = 1f
-                                    onUpdateSettings {
-                                        it.copy(
-                                            fitMushaf15Lines = false,
-                                            arabicSizeSp = nextSize
-                                        )
-                                    }
+                                val nextSize = rawNext.coerceIn(fitMinSize, maxSp)
+                                val shouldFit15 = nextSize <= fitMinSize + 0.25f
+                                liveZoomScale = 1f
+                                onUpdateSettings {
+                                    it.copy(
+                                        fitMushaf15Lines = shouldFit15,
+                                        arabicSizeSp = nextSize
+                                    )
                                 }
                             } else {
                                 liveZoomScale = 1f
@@ -2936,6 +2970,7 @@ private fun MushafPageContent(
                                     text = strings.bismillah,
                                     color = themeColors.textPrimary,
                                     fontSize = (effectiveArabicSize * 0.92f).sp,
+                                    lineHeight = (effectiveArabicSize * 1.55f).sp,
                                     fontFamily = uthmanicFont,
                                     letterSpacing = 0.sp,
                                     style = LocalTextStyle.current.copy(
@@ -3429,17 +3464,28 @@ private fun ContinuousMushafAyahBlock(
         reHidden.forEach { revealFadeMap.remove(it) }
         prevRevealed = revealedHifzIndices
         val durationMs = when (settings.hifzRevealEffect) {
-            HifzRevealEffect.FADE -> 550
-            HifzRevealEffect.SOFT_GLOW -> 650
-            HifzRevealEffect.SOFT_SLIDE -> 600
+            HifzRevealEffect.FADE -> 190
+            HifzRevealEffect.SOFT_GLOW -> 240
+            HifzRevealEffect.SOFT_SLIDE -> 210
             HifzRevealEffect.INSTANT -> 0
         }
-        newlyRevealed.forEach { gIdx ->
+        // Cap simultaneous fade animations so rapid recitation never stutters the Canvas redraw
+        if (revealFadeMap.size > 6) {
+            val staleKeys = revealFadeMap.keys.filter { it !in newlyRevealed }
+            staleKeys.forEach { revealFadeMap.remove(it) }
+        }
+        newlyRevealed.toList().takeLast(4).forEach { gIdx ->
             revealFadeMap[gIdx] = 1f
             fadeAnimScope.launch {
                 try {
                     val anim = Animatable(1f)
-                    anim.animateTo(0f, animationSpec = tween(durationMs)) {
+                    anim.animateTo(
+                        0f,
+                        animationSpec = tween(
+                            durationMillis = durationMs,
+                            easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        )
+                    ) {
                         revealFadeMap[gIdx] = value
                     }
                 } finally {
@@ -4062,10 +4108,19 @@ private fun JustifiedMushafCanvasBlock(
                 val lineBot = lineTop + lineStepPx
                 val sumW = line.sumOf { it.width.toDouble() }.toFloat()
                 val minTotalW = sumW + minSpacePx * (line.size - 1).coerceAtLeast(0)
+                val maxComfortGapPx = minSpacePx * 2.4f
+                val rawGap = if (line.size > 1) ((maxWidthPx - sumW) / (line.size - 1)).coerceAtLeast(0f) else 0f
+                val isTooSparseForJustify = (line.size <= 2 && rawGap > minSpacePx * 1.9f) || (rawGap > maxComfortGapPx)
                 val isLastShortLine = (lineIdx == lines.lastIndex) && (minTotalW < maxWidthPx * 0.68f)
 
-                if (line.size == 1 || isLastShortLine) {
-                    var cursorX = (maxWidthPx + minTotalW) / 2f
+                if (line.size == 1 || isLastShortLine || isTooSparseForJustify) {
+                    val softSpacePx = if (isTooSparseForJustify && !isLastShortLine && line.size > 1) {
+                        (minSpacePx * 1.35f).coerceAtMost(maxComfortGapPx)
+                    } else {
+                        minSpacePx
+                    }
+                    val softTotalW = sumW + softSpacePx * (line.size - 1).coerceAtLeast(0)
+                    var cursorX = (maxWidthPx + softTotalW) / 2f
                     for (tok in line) {
                         val x = cursorX - tok.width
                         val y = lineTop + ((lineStepPx - tok.height) / 2f).coerceAtLeast(0f)
@@ -4075,10 +4130,10 @@ private fun JustifiedMushafCanvasBlock(
                                 listOf(x - padX, y + padY, x + tok.width + padX, y + tok.height - padY, lineTop, lineBot)
                             )
                         }
-                        cursorX = x - minSpacePx
+                        cursorX = x - softSpacePx
                     }
                 } else {
-                    val gap = ((maxWidthPx - sumW) / (line.size - 1)).coerceAtLeast(0f)
+                    val gap = rawGap.coerceAtMost(maxComfortGapPx)
                     var cursorX = maxWidthPx
                     for (tok in line) {
                         val x = cursorX - tok.width
@@ -5867,6 +5922,20 @@ private fun DisplayAndRecitationSheet(
                 checked = settings.showKhatmahTopProgressBar,
                 themeColors = themeColors,
                 onCheckedChange = { c -> onUpdateSettings { it.copy(showKhatmahTopProgressBar = c) } }
+            )
+            SettingSwitchRow(
+                title = if (isAr) "وضع القراءة الهادئة (صوت خفيف)" else "Quiet Voice Mode",
+                subtitle = if (isAr) "يخفض عتبة الكلام ويشغّل رفع كسب خفيف (Soft AGC) لاستيعاب الصوت المنخفض" else "Lowers gate & applies gentle Soft AGC for soft recitation",
+                checked = settings.quietVoiceModeEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(quietVoiceModeEnabled = c) } }
+            )
+            SettingSwitchRow(
+                title = if (isAr) "فلتر الصوت البشري المتقدم (Silero VAD)" else "Advanced Human-Voice Filter (Silero VAD)",
+                subtitle = if (isAr) "يمنع الهلوسة والمشي أثناء السكوت (يستخدم Silero ONNX عند توفره مع فلتر محلي ذكي)" else "Prevents silence hallucinations using Silero ONNX or local ZCR gate",
+                checked = settings.sileroVadEnabled,
+                themeColors = themeColors,
+                onCheckedChange = { c -> onUpdateSettings { it.copy(sileroVadEnabled = c) } }
             )
             SettingSwitchRow(
                 title = if (isAr) "معايرة تلقائية لحساسية الميكروفون" else "Auto-Calibrate Mic Sensitivity",

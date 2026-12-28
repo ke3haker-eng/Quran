@@ -146,6 +146,8 @@ data class RecitationSettings(
     val showSajdahMarks: Boolean = true,
     val showKhatmahTopProgressBar: Boolean = true,
     val autoCalibrateMicSensitivity: Boolean = false,
+    val quietVoiceModeEnabled: Boolean = false,
+    val sileroVadEnabled: Boolean = true,
     val errorHapticEnabled: Boolean = true,
     val autoLockSurahEnabled: Boolean = true,
     val autoAdvanceOnSurahEnd: Boolean = true,

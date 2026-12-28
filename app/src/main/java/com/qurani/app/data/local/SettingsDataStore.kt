@@ -54,6 +54,8 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_SAJDAH_MARKS = booleanPreferencesKey("show_sajdah_marks")
         val SHOW_KHATMAH_TOP_BAR = booleanPreferencesKey("show_khatmah_top_bar")
         val AUTO_CALIBRATE_MIC = booleanPreferencesKey("auto_calibrate_mic")
+        val QUIET_VOICE_MODE = booleanPreferencesKey("quiet_voice_mode")
+        val SILERO_VAD_ENABLED = booleanPreferencesKey("silero_vad_enabled")
         val ERROR_HAPTIC_ENABLED = booleanPreferencesKey("error_haptic_enabled")
         val AUTO_LOCK_SURAH = booleanPreferencesKey("auto_lock_surah")
         val AUTO_ADVANCE_SURAH_END = booleanPreferencesKey("auto_advance_surah_end")
@@ -131,6 +133,8 @@ class SettingsDataStore(private val context: Context) {
             showSajdahMarks = prefs[Keys.SHOW_SAJDAH_MARKS] ?: true,
             showKhatmahTopProgressBar = prefs[Keys.SHOW_KHATMAH_TOP_BAR] ?: true,
             autoCalibrateMicSensitivity = prefs[Keys.AUTO_CALIBRATE_MIC] ?: false,
+            quietVoiceModeEnabled = prefs[Keys.QUIET_VOICE_MODE] ?: false,
+            sileroVadEnabled = prefs[Keys.SILERO_VAD_ENABLED] ?: true,
             errorHapticEnabled = prefs[Keys.ERROR_HAPTIC_ENABLED] ?: true,
             autoLockSurahEnabled = prefs[Keys.AUTO_LOCK_SURAH] ?: true,
             autoAdvanceOnSurahEnd = prefs[Keys.AUTO_ADVANCE_SURAH_END] ?: true,
@@ -214,6 +218,8 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.SHOW_SAJDAH_MARKS] = next.showSajdahMarks
             prefs[Keys.SHOW_KHATMAH_TOP_BAR] = next.showKhatmahTopProgressBar
             prefs[Keys.AUTO_CALIBRATE_MIC] = next.autoCalibrateMicSensitivity
+            prefs[Keys.QUIET_VOICE_MODE] = next.quietVoiceModeEnabled
+            prefs[Keys.SILERO_VAD_ENABLED] = next.sileroVadEnabled
             prefs[Keys.ERROR_HAPTIC_ENABLED] = next.errorHapticEnabled
             prefs[Keys.AUTO_LOCK_SURAH] = next.autoLockSurahEnabled
             prefs[Keys.AUTO_ADVANCE_SURAH_END] = next.autoAdvanceOnSurahEnd

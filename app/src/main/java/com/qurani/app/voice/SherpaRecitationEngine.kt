@@ -70,6 +70,8 @@ class SherpaRecitationEngine(private val context: Context) {
     private val maxRingCap = 48000
     private val ringArray = FloatArray(maxRingCap)
     private var ringCount = 0
+    @Volatile private var ringWriteSeq: Long = 0L
+    @Volatile private var lastDecodedRingSeq: Long = -1L
 
     private fun ringClear() {
         ringCount = 0
@@ -88,6 +90,7 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         System.arraycopy(src, 0, ringArray, ringCount, len)
         ringCount += len
+        ringWriteSeq++
     }
 
     private fun ringTrimLast(keep: Int) {
@@ -108,6 +111,15 @@ class SherpaRecitationEngine(private val context: Context) {
     }
     @Volatile private var hasActiveSpeechForDecode: Boolean = false
     @Volatile private var speechEndedJustNow: Boolean = false
+    @Volatile private var immediateFlushRequested: Boolean = false
+    private var lastEmittedTranscript: String = ""
+    private var lastEmittedAtMs: Long = 0L
+    @Volatile private var activeVadLabel: String = "local"
+    private val vadDetector = SileroVadDetector(context)
+
+    fun requestImmediateFlush() {
+        immediateFlushRequested = true
+    }
 
     private val _state = MutableStateFlow<VoiceEngineState>(VoiceEngineState.Idle)
     val state: StateFlow<VoiceEngineState> = _state.asStateFlow()
@@ -148,6 +160,7 @@ class SherpaRecitationEngine(private val context: Context) {
                 runCatching { recognizer?.release() }
                 recognizer = null
                 onnxEngine.release()
+        vadDetector.release()
 
                 var fileInfo = "assets/asr-quran"
                 when (engineType) {
@@ -229,6 +242,8 @@ class SherpaRecitationEngine(private val context: Context) {
         fastResponseMode: Boolean = true,
         recitationPace: RecitationPace = RecitationPace.BALANCED,
         autoCalibrateMicSensitivity: Boolean = true,
+        quietVoiceModeEnabled: Boolean = false,
+        sileroVadEnabled: Boolean = true,
         onRawPcmFrame: ((ShortArray, Int) -> Unit)? = null
     ) {
         val readyForPack = loadedPackId == packId && when (engineType) {
@@ -237,10 +252,10 @@ class SherpaRecitationEngine(private val context: Context) {
         }
         if (!readyForPack) {
             initModel(modelDir, packId, packDir, engineType) {
-                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, onRawPcmFrame)
+                startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, quietVoiceModeEnabled, sileroVadEnabled, onRawPcmFrame)
             }
         } else {
-            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, onRawPcmFrame)
+            startAudioCapture(noiseSuppressionEnabled, fastResponseMode, recitationPace, autoCalibrateMicSensitivity, quietVoiceModeEnabled, sileroVadEnabled, onRawPcmFrame)
         }
     }
 
@@ -250,6 +265,8 @@ class SherpaRecitationEngine(private val context: Context) {
         fastResponseMode: Boolean,
         recitationPace: RecitationPace,
         autoCalibrateMicSensitivity: Boolean,
+        quietVoiceModeEnabled: Boolean,
+        sileroVadEnabled: Boolean,
         onRawPcmFrame: ((ShortArray, Int) -> Unit)? = null
     ) {
         val hasEngine = recognizer != null || onnxEngine.isReady()
@@ -263,7 +280,7 @@ class SherpaRecitationEngine(private val context: Context) {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(sampleRate)
 
-        val recorder = runCatching {
+        val primaryRec = runCatching {
             AudioRecord(
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 sampleRate,
@@ -272,6 +289,20 @@ class SherpaRecitationEngine(private val context: Context) {
                 minBufBytes * 2
             )
         }.getOrNull()
+        val recorder = if (primaryRec != null && primaryRec.state == AudioRecord.STATE_INITIALIZED) {
+            primaryRec
+        } else {
+            runCatching { primaryRec?.release() }
+            runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBufBytes * 2
+                )
+            }.getOrNull()
+        }
 
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
             _state.value = VoiceEngineState.Error("Microphone unavailable")
@@ -295,6 +326,8 @@ class SherpaRecitationEngine(private val context: Context) {
 
         synchronized(bufferLock) {
             ringClear()
+            ringWriteSeq = 0L
+            lastDecodedRingSeq = -1L
         }
         hasActiveSpeechForDecode = false
         speechEndedJustNow = false
@@ -303,17 +336,17 @@ class SherpaRecitationEngine(private val context: Context) {
         _state.value = VoiceEngineState.Listening
 
         val maxWindowSec = when (recitationPace) {
-            RecitationPace.FAST_HADR -> 1.45f
-            RecitationPace.BALANCED -> 1.75f
-            RecitationPace.SLOW_TARTIL -> 2.25f
+            RecitationPace.FAST_HADR -> 1.85f
+            RecitationPace.BALANCED -> 2.15f
+            RecitationPace.SLOW_TARTIL -> 2.65f
         }
         val maxWindowSamples = (sampleRate * maxWindowSec).toInt()
-        val preRollSamples = (sampleRate * 0.32f).toInt()
-        val minDecodeSamples = (sampleRate * 0.16f).toInt()
+        val preRollSamples = (sampleRate * 0.40f).toInt()
+        val minDecodeSamples = (sampleRate * 0.20f).toInt()
         val baseCadenceMs = when (recitationPace) {
-            RecitationPace.FAST_HADR -> 95L
-            RecitationPace.BALANCED -> if (fastResponseMode) 120L else 155L
-            RecitationPace.SLOW_TARTIL -> 185L
+            RecitationPace.FAST_HADR -> 140L
+            RecitationPace.BALANCED -> if (fastResponseMode) 160L else 210L
+            RecitationPace.SLOW_TARTIL -> 240L
         }
         var adaptiveCadenceMs = baseCadenceMs
         var prevWordCount = 0
@@ -321,19 +354,36 @@ class SherpaRecitationEngine(private val context: Context) {
 
         // Coroutine 1: Continuous non-blocking AudioRecord capture (50ms frames)
         recordingJob = engineScope.launch {
-            val frameShorts = ShortArray(480) // 30ms at 16 kHz for snappy first-word onset
+            val frameShorts = ShortArray(640) // 40ms at 16 kHz for smooth capture without CPU starvation
+            val reusableFloats = FloatArray(frameShorts.size)
             var silenceFrames = 0
             var speechFrames = 0
-            var noiseFloorRms = 0.010f
+            var consecutiveReadErrors = 0
+            var noiseFloorRms = if (quietVoiceModeEnabled) 0.006f else 0.009f
 
             while (isActive) {
                 val read = recorder.read(frameShorts, 0, frameShorts.size)
-                if (read <= 0) continue
+                if (read <= 0) {
+                    if (read == AudioRecord.ERROR_INVALID_OPERATION ||
+                        read == AudioRecord.ERROR_BAD_VALUE ||
+                        read == AudioRecord.ERROR_DEAD_OBJECT
+                    ) {
+                        consecutiveReadErrors++
+                        if (consecutiveReadErrors >= 5) {
+                            _state.value = VoiceEngineState.Error("Microphone stream interrupted ($read)")
+                            engineScope.launch { stopListening() }
+                            break
+                        }
+                        delay(20L)
+                    }
+                    continue
+                }
+                consecutiveReadErrors = 0
                 onRawPcmFrame?.invoke(frameShorts, read)
 
                 var sumSq = 0.0
                 var peak = 0f
-                val chunkFloats = FloatArray(read)
+                val chunkFloats = if (read == reusableFloats.size) reusableFloats else FloatArray(read)
                 for (i in 0 until read) {
                     val sample = frameShorts[i] / 32768.0f
                     chunkFloats[i] = sample
@@ -343,32 +393,38 @@ class SherpaRecitationEngine(private val context: Context) {
                 }
                 val rms = sqrt(sumSq / read).toFloat()
 
-                val speechThreshold = if (autoCalibrateMicSensitivity) {
-                    max(0.008f, noiseFloorRms * 1.65f)
-                } else {
-                    0.011f
+                val isSpeechFrame = vadDetector.isSpeech(
+                    samples = chunkFloats,
+                    rms = rms,
+                    peak = peak,
+                    noiseFloorRms = noiseFloorRms,
+                    useSileroIfAvailable = sileroVadEnabled,
+                    quietVoiceMode = quietVoiceModeEnabled
+                )
+                if (isSpeechFrame && quietVoiceModeEnabled) {
+                    vadDetector.applySoftGainInPlace(chunkFloats, rms, peak)
                 }
-                val peakThreshold = if (autoCalibrateMicSensitivity) 0.012f else 0.015f
-                val isSpeechFrame = rms >= speechThreshold && peak >= peakThreshold
 
+                activeVadLabel = vadDetector.statusLabel(sileroVadEnabled)
+                val minOnsetFrames = if (quietVoiceModeEnabled || sileroVadEnabled) 1 else 2
                 if (isSpeechFrame) {
                     silenceFrames = 0
                     speechFrames++
-                    hasActiveSpeechForDecode = speechFrames >= 1
+                    hasActiveSpeechForDecode = speechFrames >= minOnsetFrames
                 } else {
                     silenceFrames++
                     if (autoCalibrateMicSensitivity) {
-                        // Asymmetric adaptation: drop fast on quiet, rise very slowly so soft consonants don't lift the gate
+                        val floorMin = if (quietVoiceModeEnabled) 0.0035f else 0.0045f
                         noiseFloorRms = if (rms < noiseFloorRms) {
-                            (noiseFloorRms * 0.85f + rms * 0.15f).coerceIn(0.005f, 0.018f)
+                            (noiseFloorRms * 0.85f + rms * 0.15f).coerceIn(floorMin, 0.018f)
                         } else {
-                            (noiseFloorRms * 0.99f + rms * 0.01f).coerceIn(0.005f, 0.018f)
+                            (noiseFloorRms * 0.99f + rms * 0.01f).coerceIn(floorMin, 0.018f)
                         }
                     }
                     val pauseEdgeFrames = when (recitationPace) {
-                        RecitationPace.FAST_HADR -> 12
-                        RecitationPace.BALANCED -> 16
-                        RecitationPace.SLOW_TARTIL -> 20
+                        RecitationPace.FAST_HADR -> 14
+                        RecitationPace.BALANCED -> 18
+                        RecitationPace.SLOW_TARTIL -> 24
                     }
                     if (speechFrames >= 1 && silenceFrames == pauseEdgeFrames) {
                         speechEndedJustNow = true
@@ -382,9 +438,9 @@ class SherpaRecitationEngine(private val context: Context) {
                 synchronized(bufferLock) {
                     ringAppend(chunkFloats, read)
                     val silenceResetLimit = when (recitationPace) {
-                        RecitationPace.FAST_HADR -> 14
-                        RecitationPace.BALANCED -> 18
-                        RecitationPace.SLOW_TARTIL -> 22
+                        RecitationPace.FAST_HADR -> 18
+                        RecitationPace.BALANCED -> 24
+                        RecitationPace.SLOW_TARTIL -> 30
                     }
                     if (speechFrames == 0 && silenceFrames > silenceResetLimit) {
                         if (ringCount > preRollSamples * 2) {
@@ -401,26 +457,49 @@ class SherpaRecitationEngine(private val context: Context) {
         decodeJob = engineScope.launch {
             while (isActive) {
                 delay(adaptiveCadenceMs)
-                val shouldDecode = hasActiveSpeechForDecode || speechEndedJustNow
+                val isFlushNow = immediateFlushRequested
+                val shouldDecode = hasActiveSpeechForDecode || speechEndedJustNow || isFlushNow
                 if (!shouldDecode) continue
 
-                val isPauseEdge = speechEndedJustNow
+                val isTruePauseEdge = speechEndedJustNow && !isFlushNow
                 speechEndedJustNow = false
+                immediateFlushRequested = false
 
+                var snapshotSeq = -1L
                 val samples: FloatArray? = synchronized(bufferLock) {
-                    if (ringCount < minDecodeSamples) null else ringSnapshot()
+                    val minNeed = if (isFlushNow) (sampleRate * 0.18f).toInt() else minDecodeSamples
+                    val hasNewAudio = ringWriteSeq != lastDecodedRingSeq
+                    if (ringCount < minNeed || (!hasNewAudio && !isFlushNow)) {
+                        null
+                    } else {
+                        snapshotSeq = ringWriteSeq
+                        ringSnapshot()
+                    }
                 }
                 if (samples != null) {
+                    lastDecodedRingSeq = snapshotSeq
+                    val decStartMs = System.currentTimeMillis()
                     val decoded = decodeChunk(samples, sampleRate)
+                    val decElapsedMs = (System.currentTimeMillis() - decStartMs).coerceAtLeast(10L)
+                    adaptiveCadenceMs = maxOf(baseCadenceMs, (decElapsedMs * 0.55f).toLong()).coerceIn(baseCadenceMs, 380L)
                     if (decoded.isNotBlank()) {
-                        _partialTranscript.tryEmit(decoded)
+                        val nowEmit = System.currentTimeMillis()
+                        val isDuplicate = decoded == lastEmittedTranscript && (nowEmit - lastEmittedAtMs) < 1800L
+                        if (!isDuplicate || isFlushNow) {
+                            lastEmittedTranscript = decoded
+                            lastEmittedAtMs = nowEmit
+                            _partialTranscript.tryEmit(decoded)
+                        }
                     }
                 }
 
-                if (isPauseEdge) {
+                if (isTruePauseEdge) {
                     synchronized(bufferLock) {
-                        val keepCount = (sampleRate * 0.55f).toInt().coerceAtMost(ringCount)
+                        val keepCount = (sampleRate * 0.45f).toInt().coerceAtMost(ringCount)
                         ringTrimLast(keepCount)
+                    }
+                    if (!hasActiveSpeechForDecode) {
+                        vadDetector.resetState()
                     }
                 }
             }
@@ -446,7 +525,7 @@ class SherpaRecitationEngine(private val context: Context) {
                     }
                     val txt = res.text.trim()
                     val dt = System.currentTimeMillis() - t0
-                    _engineDiagnostics.value = "pack=$loadedPackId | decode=${dt}ms | out='${txt.take(40)}'"
+                    _engineDiagnostics.value = "pack=$loadedPackId | vad=$activeVadLabel | decode=${dt}ms | out='${txt.take(40)}'"
                     txt
                 } finally {
                     stream.release()
@@ -456,7 +535,7 @@ class SherpaRecitationEngine(private val context: Context) {
                 _lastErrorDetail.value = detail
                 _engineDiagnostics.value = detail
                 _state.value = VoiceEngineState.Error(t.message ?: "Decode error")
-                stopListening()
+                engineScope.launch { stopListening() }
                 ""
             }
         }
@@ -465,7 +544,7 @@ class SherpaRecitationEngine(private val context: Context) {
                 _lastChunkDurationHintMs.value = (samples.size * 1000L) / sampleRate
                 val txt = onnxEngine.decodeWaveform(samples)
                 val dt = System.currentTimeMillis() - t0
-                _engineDiagnostics.value = "pack=$loadedPackId | decode=${dt}ms | ${onnxEngine.getTensorSummary()} | out='${txt.take(40)}'"
+                _engineDiagnostics.value = "pack=$loadedPackId | vad=$activeVadLabel | decode=${dt}ms | ${onnxEngine.getTensorSummary()} | out='${txt.take(40)}'"
                 txt
             } catch (t: Throwable) {
                 val detail = buildString {
@@ -476,7 +555,7 @@ class SherpaRecitationEngine(private val context: Context) {
                 _lastErrorDetail.value = detail
                 _engineDiagnostics.value = "pack=$loadedPackId | FAILED: ${t::class.java.simpleName}: ${t.message}"
                 _state.value = VoiceEngineState.Error(t.message ?: "ONNX decode error")
-                stopListening()
+                engineScope.launch { stopListening() }
                 ""
             }
         }

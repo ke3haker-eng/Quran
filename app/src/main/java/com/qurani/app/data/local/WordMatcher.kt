@@ -134,7 +134,7 @@ class WordMatcher(
             strictHifzMode -> 1
             strictWordByWord -> 2
             stayInAyahContext -> 5
-            else -> max(lookaheadWindow, 12)
+            else -> lookaheadWindow.coerceIn(5, 8)
         }
         val windowEnd = min(tokens.lastIndex, safeCurrent + effectiveLookahead)
         val nearEnd = min(windowEnd, if (stayInAyahContext || strictWordByWord) safeCurrent + 1 else safeCurrent + 2)
@@ -162,7 +162,10 @@ class WordMatcher(
                 spokenMatchCount >= 2 || hasFollowUpWord || pauseElapsed
             }
             if (allowDuplicateAdvance && (!lockSurahNoJump || nextTok.surahNumber == currentSurah)) {
-                for (startS in forwardSpoken.indices) {
+                val isShortCommonNext = nextTok.normalizedText.length <= 2 ||
+                    nextTok.normalizedText in setOf("علي", "الي", "قال", "كان", "انها", "الذي", "التي", "الله", "هذا", "ذلك")
+                val minStartIndex = if (isShortCommonNext && forwardSpoken.size > 3) forwardSpoken.size - 3 else 0
+                for (startS in minStartIndex until forwardSpoken.size) {
                     val sw = forwardSpoken[startS]
                     val isMuqMatch = matchesMuqattaat(forwardSpoken, nextTok.normalizedText)
                     if (!isMuqMatch && sw.length < 2 && nextTok.normalizedText.length >= 2) continue
@@ -213,13 +216,24 @@ class WordMatcher(
             }
         }
 
-        // 1a-near. Progressive lookahead: check near words (+0..+2) in forward chronological order first
-        for (spokenWord in forwardSpoken) {
-            for (i in safeCurrent..nearEnd) {
+        // 1a-near. Progressive lookahead: protect repeated words (e.g. Al-Qari'ah, Al-Fatihah Bismillah/Ar-Rahman)
+        val currentNorm = tokens[safeCurrent].normalizedText
+        val recentNearSpoken = forwardSpoken.takeLast(min(4, forwardSpoken.size)).asReversed()
+        for (spokenWord in recentNearSpoken) {
+            val matchesCurrentWord = currentNorm.isNotEmpty() &&
+                isWordMatch(spokenWord, currentNorm, effectiveThreshold, verificationLevel)
+            val orderedTargets = buildList {
+                for (idx in (safeCurrent + 1)..nearEnd) add(idx)
+                add(safeCurrent)
+            }
+            for (i in orderedTargets) {
                 val tok = tokens[i]
                 if (lockSurahNoJump && tok.surahNumber != currentSurah) continue
                 val target = tok.normalizedText
                 if (target.isEmpty()) continue
+                // Never jump ahead on a single word that equals the current word (e.g. القارعة -> ما القارعة)
+                if (i > safeCurrent && matchesCurrentWord && target == currentNorm) continue
+                if (i > safeCurrent && matchesCurrentWord && spokenWord == currentNorm) continue
                 val isMuqNear = matchesMuqattaat(forwardSpoken, target)
                 if (!isMuqNear && spokenWord.length < 2 && target.length >= 2) continue
                 if (isMuqNear || spokenWord == target || (i > safeCurrent && isWordMatch(spokenWord, target, effectiveThreshold, verificationLevel))) {
@@ -590,7 +604,13 @@ class WordMatcher(
             (spoken == "السماوات" && expected == "السموت") ||
             (spoken == "سماوات" && expected == "سموت") ||
             (spoken == "اولئك" && expected == "اوليك") ||
-            (spoken == "الرحمن" && expected == "الرحمن")
+            (spoken == "ابراهيم" && expected == "ابرهيم") ||
+            (spoken == "اسماعيل" && expected == "اسمعيل") ||
+            (spoken == "اسحاق" && expected == "اسحق") ||
+            (spoken == "هارون" && expected == "هرون") ||
+            (spoken == "داوود" && expected == "داود") ||
+            (spoken == "الربا" && expected == "الربوا") ||
+            (spoken == "الغداة" && expected == "الغدوة")
         ) return true
 
         // Strictly distinguish similar-looking particles/words like (إن) vs (إنما) vs (وإنما)

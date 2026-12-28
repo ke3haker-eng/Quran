@@ -58,12 +58,14 @@ object OnlineReciterCatalog {
                 val catalog = loadOrFetchCatalog(context)
                 val q = normalizeArabic(query.trim())
                 if (q.isEmpty()) {
-                    catalog.take(40)
+                    catalog.take(50)
                 } else {
+                    val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
                     catalog.filter { rec ->
-                        normalizeArabic(rec.nameAr).contains(q) ||
-                            rec.nameEn.lowercase().contains(q.lowercase())
-                    }.take(40)
+                        val normAr = normalizeArabic(rec.nameAr)
+                        val normEn = rec.nameEn.lowercase()
+                        tokens.all { tok -> normAr.contains(tok) || normEn.contains(tok) }
+                    }.take(50)
                 }
             }
         }
@@ -115,9 +117,10 @@ object OnlineReciterCatalog {
                     val m = moshafArr.optJSONObject(j) ?: continue
                     val surahTotal = m.optInt("surah_total", 0)
                     val server = m.optString("server", "").trim()
-                    if (surahTotal < 114 || !server.startsWith("http")) continue
+                    if (surahTotal < 1 || !server.startsWith("http")) continue
                     val normalizedServer = if (server.endsWith("/")) server else "$server/"
                     val moshafName = m.optString("name", "").trim()
+                    val partialTag = if (surahTotal < 114) " [$surahTotal سورة]" else ""
                     val displayName = if (moshafName.isNotBlank() && j > 0) {
                         "$nameAr ($moshafName)"
                     } else if (moshafName.isNotBlank() && !moshafName.contains("حفص عن عاصم - مرتل")) {
@@ -129,8 +132,8 @@ object OnlineReciterCatalog {
                     out.add(
                         ReciterInfo(
                             id = "mp3q_${id}_$moshafId",
-                            nameAr = displayName,
-                            nameEn = displayName,
+                            nameAr = displayName + partialTag,
+                            nameEn = displayName + partialTag,
                             baseUrl = normalizedServer
                         )
                     )
@@ -144,12 +147,17 @@ object OnlineReciterCatalog {
 
     private fun normalizeArabic(text: String): String {
         return text
-            .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+            .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
             .replace('أ', 'ا')
             .replace('إ', 'ا')
             .replace('آ', 'ا')
+            .replace('ٱ', 'ا')
+            .replace('ؤ', 'و')
+            .replace('ئ', 'ي')
             .replace('ة', 'ه')
             .replace('ى', 'ي')
+            .replace(Regex("\\s+"), " ")
+            .trim()
             .lowercase()
     }
 

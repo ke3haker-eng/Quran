@@ -206,7 +206,7 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            speechEngine.partialTranscript.distinctUntilChanged().collect { spoken ->
+            speechEngine.partialTranscript.collect { spoken ->
                 if (spoken.isBlank()) return@collect
                 if (_isVoiceSearchMode.value || _voiceSearchResults.value.isNotEmpty()) {
                     _voiceSearchQuery.value = spoken
@@ -437,6 +437,14 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 val nextPageFirstTok = tokens.getOrNull(result.matchedIndex + 1)
                 val activeRng = _hifzRangeSession.value
                 val nextWithinRng = activeRng == null || nextPageFirstTok == null || nextPageFirstTok.globalIndex <= activeRng.endGlobalWordIndex
+                val twoAheadTok = tokens.getOrNull(result.matchedIndex + 2)
+                if (finishedTok != null && twoAheadTok != null &&
+                    twoAheadTok.pageNumber == finishedTok.pageNumber + 1 &&
+                    finishedTok.pageNumber == _currentPageNumber.value
+                ) {
+                    // Flush decoder immediately on the second-to-last word so the last word of the page never lags
+                    speechEngine.requestImmediateFlush()
+                }
                 if (finishedTok != null && nextPageFirstTok != null &&
                     nextPageFirstTok.pageNumber == finishedTok.pageNumber + 1 &&
                     finishedTok.pageNumber == _currentPageNumber.value &&
@@ -1069,6 +1077,8 @@ class QuraniViewModel(application: Application) : AndroidViewModel(application) 
                 fastResponseMode = settings.value.fastResponseMode,
                 recitationPace = settings.value.recitationPace,
                 autoCalibrateMicSensitivity = settings.value.autoCalibrateMicSensitivity,
+                quietVoiceModeEnabled = settings.value.quietVoiceModeEnabled,
+                sileroVadEnabled = settings.value.sileroVadEnabled,
                 onRawPcmFrame = if (useSingleMicRecording) { samples, count ->
                     recitationRecorder.feedPcmFrame(samples, count)
                 } else null

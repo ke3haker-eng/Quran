@@ -6,12 +6,19 @@ links cleanly against sherpa-onnx's bundled libonnxruntime.so without
 """
 import os
 import re
+import shutil
 import struct
+import subprocess
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
 ORT_VERSION = "1.20.0"
-ORT_URL = f"https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/{ORT_VERSION}/onnxruntime-android-{ORT_VERSION}.aar"
+ORT_URLS = [
+    f"https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/{ORT_VERSION}/onnxruntime-android-{ORT_VERSION}.aar",
+    f"https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/{ORT_VERSION}/onnxruntime-android-{ORT_VERSION}.aar",
+]
 SHERPA_AAR = "app/libs/sherpa-onnx-2.0.4.aar"
 ORT_AAR = f"app/libs/onnxruntime-android-{ORT_VERSION}.aar"
 PATCHED_AAR = "app/libs/onnxruntime-android-patched.aar"
@@ -115,6 +122,76 @@ def patch_elf_verneed(so_bytes: bytes, target_ver: bytes) -> bytes:
     return bytes(data)
 
 
+def download_with_retries(urls: list[str], dest_path: str, max_attempts: int = 4) -> None:
+    tmp_path = dest_path + ".tmp"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+    }
+    last_err: Exception | None = None
+    for url in urls:
+        for attempt in range(1, max_attempts + 1):
+            try:
+                print(f"Downloading {url} (attempt {attempt}/{max_attempts})...")
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
+                    shutil.copyfileobj(resp, out)
+                if os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 100_000:
+                    os.replace(tmp_path, dest_path)
+                    print(f"Downloaded {dest_path} ({os.path.getsize(dest_path)} bytes)")
+                    return
+                raise RuntimeError(f"Downloaded file too small: {os.path.getsize(tmp_path) if os.path.exists(tmp_path) else 0} bytes")
+            except urllib.error.HTTPError as e:
+                last_err = e
+                wait = 3 * (2 ** (attempt - 1))
+                retry_after = e.headers.get("Retry-After") if e.headers else None
+                if retry_after and retry_after.isdigit():
+                    wait = max(wait, min(int(retry_after), 30))
+                print(f"  HTTP {e.code} from {url}: {e.reason}. Retrying in {wait}s...")
+                if e.code in (404, 403):
+                    break
+                time.sleep(wait)
+            except Exception as e:
+                last_err = e
+                wait = 3 * (2 ** (attempt - 1))
+                print(f"  Error downloading from {url}: {e}. Retrying in {wait}s...")
+                time.sleep(wait)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+
+    # Fallback to curl if urllib hits rate limits or TLS quirks
+    if shutil.which("curl"):
+        for url in urls:
+            print(f"Trying curl fallback for {url}...")
+            res = subprocess.run(
+                [
+                    "curl", "-fsSL",
+                    "--retry", "4",
+                    "--retry-delay", "4",
+                    "--retry-all-errors",
+                    "-A", headers["User-Agent"],
+                    "-o", tmp_path,
+                    url,
+                ],
+                check=False,
+            )
+            if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 100_000:
+                os.replace(tmp_path, dest_path)
+                print(f"Downloaded via curl: {dest_path} ({os.path.getsize(dest_path)} bytes)")
+                return
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+    raise RuntimeError(f"Failed to download ONNX Runtime AAR from all mirrors. Last error: {last_err}")
+
+
 def main():
     if not os.path.exists(SHERPA_AAR):
         print(f"Missing {SHERPA_AAR}, skipping ORT patch.")
@@ -127,8 +204,7 @@ def main():
     print(f"Detected sherpa-onnx libonnxruntime.so version tag: {target_ver.decode('ascii')}")
 
     if not os.path.exists(ORT_AAR):
-        print(f"Downloading {ORT_URL}...")
-        urllib.request.urlretrieve(ORT_URL, ORT_AAR)
+        download_with_retries(ORT_URLS, ORT_AAR)
 
     with zipfile.ZipFile(ORT_AAR, "r") as zin, zipfile.ZipFile(PATCHED_AAR, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():

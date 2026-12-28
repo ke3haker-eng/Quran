@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,6 +85,7 @@ import com.qurani.app.voice.OnlineReciterCatalog
 import com.qurani.app.voice.ReciterInfo
 import kotlinx.coroutines.launch
 import com.qurani.app.data.model.AppLanguage
+import com.qurani.app.data.model.Ayah
 import com.qurani.app.data.model.RecitationHistoryRecord
 import androidx.compose.material3.Checkbox
 import java.text.SimpleDateFormat
@@ -1287,6 +1289,7 @@ fun PracticeScreen(
         DownloadsLibraryDialog(
             isAr = settings.language == AppLanguage.AR,
             themeColors = themeColors,
+            surahs = surahs,
             onClose = { showDownloadsLibrary = false }
         )
     }
@@ -1710,14 +1713,27 @@ private fun AudioManagerDialog(
     var query by remember { mutableStateOf("") }
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedSurahs by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    val isArAudio = settings.language == AppLanguage.AR
+    var wbwSelectedSurah by remember { mutableIntStateOf(1) }
+    var showWbwSurahPicker by remember { mutableStateOf(false) }
+    var wbwSurahSearch by remember { mutableStateOf("") }
     val totalMb = remember(audioDownloadedTick) { getTotalDownloadedMb() }
     val filteredSurahs = remember(surahs, query) {
-        val q = ArabicNormalizer.normalizeForComparison(query)
-        if (q.isEmpty()) surahs
+        val rawQ = query.trim()
+        val normQ = ArabicNormalizer.normalizeForComparison(rawQ)
+            .replace(Regex("^(سوره|سورة)\\s+"), "")
+            .trim()
+        val bareQ = normQ.removePrefix("ال").trim()
+        if (normQ.isEmpty() && rawQ.isEmpty()) surahs
         else surahs.filter { s ->
-            ArabicNormalizer.normalizeForComparison(s.nameAr).contains(q) ||
-                s.nameEn.lowercase().contains(query.lowercase()) ||
-                s.number.toString() == query.trim()
+            val sNorm = ArabicNormalizer.normalizeForComparison(s.nameAr)
+                .replace(Regex("^(سوره|سورة)\\s+"), "")
+                .trim()
+            val sBare = sNorm.removePrefix("ال").trim()
+            sNorm.contains(normQ) ||
+                (bareQ.isNotEmpty() && sBare.contains(bareQ)) ||
+                s.nameEn.lowercase().contains(rawQ.lowercase()) ||
+                s.number.toString() == rawQ
         }
     }
 
@@ -1754,7 +1770,8 @@ private fun AudioManagerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(430.dp),
+                    .heightIn(min = 380.dp, max = 540.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -1773,7 +1790,28 @@ private fun AudioManagerDialog(
                 var onlineSearching by remember { mutableStateOf(false) }
                 var onlineError by remember { mutableStateOf<String?>(null) }
                 var onlineResults by remember { mutableStateOf<List<ReciterInfo>>(emptyList()) }
-                val isArAudio = settings.language == AppLanguage.AR
+                androidx.compose.runtime.LaunchedEffect(onlineQuery) {
+                    val trimmed = onlineQuery.trim()
+                    if (trimmed.length < 2) {
+                        onlineResults = emptyList()
+                        onlineError = null
+                        onlineSearching = false
+                        return@LaunchedEffect
+                    }
+                    kotlinx.coroutines.delay(280L)
+                    onlineSearching = true
+                    onlineError = null
+                    val res = OnlineReciterCatalog.searchReciters(context, trimmed)
+                    onlineSearching = false
+                    res.onSuccess { list ->
+                        onlineResults = list
+                        if (list.isEmpty()) {
+                            onlineError = if (isArAudio) "لا توجد نتائج مطابقة" else "No matching reciters"
+                        }
+                    }.onFailure { err ->
+                        onlineError = err.message ?: (if (isArAudio) "تعذر البحث" else "Search failed")
+                    }
+                }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(allReciters, key = { it.id }) { reciter ->
@@ -2024,7 +2062,9 @@ private fun AudioManagerDialog(
                 )
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 170.dp, max = 250.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredSurahs, key = { it.number }) { surah ->
@@ -2136,6 +2176,151 @@ private fun AudioManagerDialog(
                         }
                     }
                 }
+                val isAr = isArAudio
+                val dlScope = coroutineScope
+                var wbwRunning by remember { mutableStateOf(false) }
+                var wbwCancel by remember { mutableStateOf(false) }
+                var wbwDone by remember { mutableIntStateOf(0) }
+                var wbwTotal by remember { mutableIntStateOf(0) }
+                var wbwSelectedJuz by remember { mutableIntStateOf(30) }
+                var wbwCachedCount by remember {
+                    mutableIntStateOf(java.io.File(context.cacheDir, "wbw").listFiles()?.size ?: 0)
+                }
+
+                HorizontalDivider(color = themeColors.border)
+                Text(
+                    text = if (isAr) "تحميل نطق الكلمات (كلمة بكلمة) أوفلاين" else "Bulk Word-by-Word Audio",
+                    color = themeColors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                Text(
+                    text = if (isAr) "محفوظ حالياً: $wbwCachedCount ملف كلمة" else "Currently cached: $wbwCachedCount words",
+                    color = themeColors.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+                fun startWbwBatch(targetAyahs: List<Ayah>) {
+                    if (wbwRunning || targetAyahs.isEmpty()) return
+                    val items = targetAyahs.flatMap { ay ->
+                        val wCount = ay.words.size.coerceAtLeast(0)
+                        (1..wCount).map { wi -> Triple(ay.surahNumber, ay.numberInSurah, wi) }
+                    }
+                    if (items.isEmpty()) return
+                    wbwCancel = false
+                    wbwRunning = true
+                    wbwDone = 0
+                    wbwTotal = items.size
+                    dlScope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val dir = java.io.File(context.cacheDir, "wbw")
+                            if (!dir.exists()) dir.mkdirs()
+                            for ((sNum, aNum, wIdx) in items) {
+                                if (wbwCancel) break
+                                runCatching {
+                                    val fn = String.format(java.util.Locale.US, "%03d_%03d_%03d.mp3", sNum, aNum, wIdx)
+                                    val f = java.io.File(dir, fn)
+                                    if (!f.exists() || f.length() < 500L) {
+                                        val conn = java.net.URL("https://verses.quran.com/wbw/$fn").openConnection() as java.net.HttpURLConnection
+                                        conn.connectTimeout = 7000
+                                        conn.readTimeout = 7000
+                                        if (conn.responseCode == 200) {
+                                            conn.inputStream.use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
+                                        }
+                                        conn.disconnect()
+                                    }
+                                }
+                                wbwDone++
+                            }
+                        }
+                        wbwRunning = false
+                        wbwCachedCount = java.io.File(context.cacheDir, "wbw").listFiles()?.size ?: 0
+                    }
+                }
+                if (wbwRunning) {
+                    Text(
+                        text = if (isAr) "جاري التحميل: $wbwDone / $wbwTotal" else "Downloading: $wbwDone / $wbwTotal",
+                        color = themeColors.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = QuraniFonts.uiArabic(context)
+                    )
+                    TextButton(onClick = { wbwCancel = true }) {
+                        Text(if (isAr) "إيقاف التحميل" else "Cancel", color = Color(0xFFE05263), fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                } else {
+                    val selectedSurahObj = surahs.firstOrNull { it.number == wbwSelectedSurah }
+                    val selectedSurahTitle = selectedSurahObj?.let {
+                        if (isAr) it.nameAr else it.nameEn
+                    } ?: (if (isAr) "سورة $wbwSelectedSurah" else "Surah $wbwSelectedSurah")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                wbwSurahSearch = ""
+                                showWbwSurahPicker = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "$selectedSurahTitle ▾",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = themeColors.textPrimary,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val target = selectedSurahObj?.ayahs.orEmpty()
+                                startWbwBatch(target)
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (isAr) "تحميل السورة" else "Download",
+                                fontSize = 11.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { wbwSelectedJuz = (wbwSelectedJuz - 1).coerceAtLeast(1) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) { Text("-") }
+                        OutlinedButton(
+                            onClick = { wbwSelectedJuz = (wbwSelectedJuz + 1).coerceAtMost(30) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) { Text("+") }
+                        Button(
+                            onClick = {
+                                val target = surahs.flatMap { it.ayahs }.filter { it.juz == wbwSelectedJuz }
+                                startWbwBatch(target)
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(if (isAr) "جزء $wbwSelectedJuz" else "Juz $wbwSelectedJuz", fontSize = 11.sp, fontFamily = QuraniFonts.uiArabic(context))
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { startWbwBatch(surahs.flatMap { it.ayahs }) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isAr) "تحميل المصحف كاملاً (كلمة بكلمة)" else "Download Full Quran (WBW)", fontSize = 11.5.sp, fontFamily = QuraniFonts.uiArabic(context))
+                    }
+                }
             }
         },
         confirmButton = {
@@ -2144,6 +2329,104 @@ private fun AudioManagerDialog(
             }
         }
     )
+
+    if (showWbwSurahPicker) {
+        val pickerFiltered = remember(surahs, wbwSurahSearch) {
+            val rawQ = wbwSurahSearch.trim()
+            val normQ = ArabicNormalizer.normalizeForComparison(rawQ)
+                .replace(Regex("^(سوره|سورة)\\s+"), "")
+                .trim()
+            val bareQ = normQ.removePrefix("ال").trim()
+            if (normQ.isEmpty() && rawQ.isEmpty()) surahs
+            else surahs.filter { s ->
+                val sNorm = ArabicNormalizer.normalizeForComparison(s.nameAr)
+                    .replace(Regex("^(سوره|سورة)\\s+"), "")
+                    .trim()
+                val sBare = sNorm.removePrefix("ال").trim()
+                sNorm.contains(normQ) ||
+                    (bareQ.isNotEmpty() && sBare.contains(bareQ)) ||
+                    s.nameEn.lowercase().contains(rawQ.lowercase()) ||
+                    s.number.toString() == rawQ
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showWbwSurahPicker = false },
+            containerColor = themeColors.surface,
+            title = {
+                Text(
+                    text = if (isArAudio) "اختر السورة لتحميل نطق كلماتها" else "Choose Surah (WBW)",
+                    color = themeColors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = QuraniFonts.uiArabic(context)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = wbwSurahSearch,
+                        onValueChange = { wbwSurahSearch = it },
+                        placeholder = {
+                            Text(
+                                text = strings.searchSurahPlaceholder,
+                                fontSize = 12.sp,
+                                fontFamily = QuraniFonts.uiArabic(context)
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(pickerFiltered, key = { it.number }) { sr ->
+                            val isSel = sr.number == wbwSelectedSurah
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) themeColors.accent.copy(alpha = 0.18f) else themeColors.surfaceElevated)
+                                    .clickable {
+                                        wbwSelectedSurah = sr.number
+                                        showWbwSurahPicker = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${sr.number}. ${if (isArAudio) sr.nameAr else sr.nameEn}",
+                                    color = if (isSel) themeColors.accent else themeColors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                                Text(
+                                    text = "${sr.ayahs.size} ${strings.ayahsCount}",
+                                    color = themeColors.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = QuraniFonts.uiArabic(context)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWbwSurahPicker = false }) {
+                    Text((if (isArAudio) "إغلاق" else "Close"), color = themeColors.accent, fontFamily = QuraniFonts.uiArabic(context))
+                }
+            }
+        )
+    }
 }
 
 
@@ -2452,9 +2735,20 @@ private fun RecordingsManagerDialog(
 private fun DownloadsLibraryDialog(
     isAr: Boolean,
     themeColors: ThemeColors,
+    surahs: List<Surah>,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val dlScope = rememberCoroutineScope()
+    var wbwSelectedSurah by remember { mutableIntStateOf(1) }
+    var wbwSelectedJuz by remember { mutableIntStateOf(30) }
+    var wbwRunning by remember { mutableStateOf(false) }
+    var wbwCancel by remember { mutableStateOf(false) }
+    var wbwDone by remember { mutableIntStateOf(0) }
+    var wbwTotal by remember { mutableIntStateOf(0) }
+    var wbwCachedCount by remember {
+        mutableIntStateOf(java.io.File(context.cacheDir, "wbw").listFiles()?.size ?: 0)
+    }
     val audioCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_AUDIO) }
     val imagesCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_IMAGES) }
     val reportsCount = remember { QuraniStorageHelper.countFilesInSubDir(context, QuraniStorageHelper.SUBDIR_REPORTS) }

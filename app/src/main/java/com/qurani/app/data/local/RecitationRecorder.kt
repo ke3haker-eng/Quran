@@ -10,6 +10,8 @@ import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 data class RecordedMistakeStamp(
     val offsetMs: Long,
@@ -40,6 +42,7 @@ class RecitationRecorder(private val context: Context) {
     private var aacTrackIndex: Int = -1
     private var aacMuxerStarted: Boolean = false
     private var pcmSamplesWritten: Long = 0L
+    private var pcmExecutor: ExecutorService? = null
     private var currentFile: File? = null
     private var startedAtMs: Long = 0L
     private val stamps = mutableListOf<RecordedMistakeStamp>()
@@ -51,7 +54,7 @@ class RecitationRecorder(private val context: Context) {
     fun isRecording(): Boolean = recorder != null || aacCodec != null
 
     fun currentElapsedMs(): Long {
-        return if (startedAtMs > 0L && recorder != null) {
+        return if (startedAtMs > 0L && (recorder != null || aacCodec != null)) {
             (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         } else 0L
     }
@@ -61,7 +64,7 @@ class RecitationRecorder(private val context: Context) {
     }
 
     fun addMistakeStamp(surahNumber: Int, ayahNumber: Int, expectedWord: String, spokenWord: String) {
-        if (recorder == null) return
+        if (recorder == null && aacCodec == null) return
         stamps.add(
             RecordedMistakeStamp(
                 offsetMs = currentElapsedMs(),
@@ -125,6 +128,7 @@ class RecitationRecorder(private val context: Context) {
             aacTrackIndex = -1
             aacMuxerStarted = false
             pcmSamplesWritten = 0L
+            pcmExecutor = Executors.newSingleThreadExecutor()
             currentFile = outFile
             startedAtMs = System.currentTimeMillis()
             stamps.clear()
@@ -133,26 +137,32 @@ class RecitationRecorder(private val context: Context) {
     }
 
     fun feedPcmFrame(samples: ShortArray, count: Int) {
+        val exec = pcmExecutor ?: return
         val codec = aacCodec ?: return
         val muxer = aacMuxer ?: return
-        if (count <= 0) return
+        if (count <= 0 || exec.isShutdown) return
+        val copy = samples.copyOf(count)
         runCatching {
-            val inIdx = codec.dequeueInputBuffer(0L)
-            if (inIdx >= 0) {
-                val buf = codec.getInputBuffer(inIdx) ?: return
-                buf.clear()
-                val byteCount = (count * 2).coerceAtMost(buf.remaining())
-                val shortsToWrite = byteCount / 2
-                for (i in 0 until shortsToWrite) {
-                    val v = samples[i].toInt()
-                    buf.put((v and 0xFF).toByte())
-                    buf.put(((v ushr 8) and 0xFF).toByte())
+            exec.execute {
+                runCatching {
+                    val inIdx = codec.dequeueInputBuffer(0L)
+                    if (inIdx >= 0) {
+                        val buf = codec.getInputBuffer(inIdx) ?: return@execute
+                        buf.clear()
+                        val byteCount = (copy.size * 2).coerceAtMost(buf.remaining())
+                        val shortsToWrite = byteCount / 2
+                        for (i in 0 until shortsToWrite) {
+                            val v = copy[i].toInt()
+                            buf.put((v and 0xFF).toByte())
+                            buf.put(((v ushr 8) and 0xFF).toByte())
+                        }
+                        val ptsUs = (pcmSamplesWritten * 1_000_000L) / 16000L
+                        pcmSamplesWritten += shortsToWrite
+                        codec.queueInputBuffer(inIdx, 0, shortsToWrite * 2, ptsUs, 0)
+                    }
+                    drainAacEncoder(codec, muxer, false)
                 }
-                val ptsUs = (pcmSamplesWritten * 1_000_000L) / 16000L
-                pcmSamplesWritten += shortsToWrite
-                codec.queueInputBuffer(inIdx, 0, shortsToWrite * 2, ptsUs, 0)
             }
-            drainAacEncoder(codec, muxer, false)
         }
     }
 
@@ -203,6 +213,14 @@ class RecitationRecorder(private val context: Context) {
         if (mr != null) {
             runCatching { mr.stop() }
             runCatching { mr.release() }
+        }
+        val exec = pcmExecutor
+        pcmExecutor = null
+        if (exec != null) {
+            runCatching {
+                exec.shutdown()
+                exec.awaitTermination(800L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
         }
         if (codec != null && muxer != null) {
             runCatching {
