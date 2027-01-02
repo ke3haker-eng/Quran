@@ -138,7 +138,7 @@ jobs:
               -o app/src/main/assets/asr-quran/model.int8.onnx
           fi
           if [ ! -f "app/src/main/assets/asr-quran/tokens.txt" ]; then
-            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/tokens.txt" \
+            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/tokens.txt" \
               -o app/src/main/assets/asr-quran/tokens.txt
           fi
           if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
@@ -181,8 +181,19 @@ jobs:
       - name: Prepare Release Files
         run: |
           mkdir -p release_outputs
-          cp app/build/outputs/apk/debug/app-debug.apk release_outputs/Qurani-v${VERSION_NAME}-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk release_outputs/Qurani-v${VERSION_NAME}-release.apk
+          if [ -f "app/build/outputs/apk/release/app-arm64-v8a-release.apk" ]; then
+            cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release_outputs/Qurani-v${VERSION_NAME}-arm64-v8a-release.apk
+          fi
+          if [ -f "app/build/outputs/apk/release/app-universal-release.apk" ]; then
+            cp app/build/outputs/apk/release/app-universal-release.apk release_outputs/Qurani-v${VERSION_NAME}-universal-release.apk
+          elif [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            cp app/build/outputs/apk/release/app-release.apk release_outputs/Qurani-v${VERSION_NAME}-release.apk
+          fi
+          if [ -f "app/build/outputs/apk/debug/app-arm64-v8a-debug.apk" ]; then
+            cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release_outputs/Qurani-v${VERSION_NAME}-arm64-v8a-debug.apk
+          elif [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk release_outputs/Qurani-v${VERSION_NAME}-debug.apk
+          fi
           cp app/build/outputs/bundle/release/app-release.aab release_outputs/Qurani-v${VERSION_NAME}-release.aab
           ls -lh release_outputs
 
