@@ -130,15 +130,15 @@ jobs:
         run: |
           mkdir -p app/libs app/src/main/assets/asr-quran
           if [ ! -f "app/libs/sherpa-onnx-2.0.4.aar" ]; then
-            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+            curl -fsSL --retry 4 --retry-all-errors --retry-delay 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
               -o app/libs/sherpa-onnx-2.0.4.aar
           fi
           if [ ! -f "app/src/main/assets/asr-quran/model.int8.onnx" ]; then
-            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/model.int8.onnx" \
+            curl -fsSL --retry 4 --retry-all-errors --retry-delay 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/model.int8.onnx" \
               -o app/src/main/assets/asr-quran/model.int8.onnx
           fi
           if [ ! -f "app/src/main/assets/asr-quran/tokens.txt" ]; then
-            curl -fsSL --retry 3 "https://huggingface.com/Abdou/quran-asr-small/resolve/main/tokens.txt" \
+            curl -fsSL --retry 3 "https://huggingface.co/Abdou/quran-asr-small/resolve/main/tokens.txt" \
               -o app/src/main/assets/asr-quran/tokens.txt
           fi
           if [ ! -f "app/src/main/assets/asr-quran/spelling.json" ]; then
